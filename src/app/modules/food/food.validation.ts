@@ -75,7 +75,7 @@ const assignFoodSchema = z.object({
       allowQuantityOverride: z.boolean().optional().nullable(),
       isDefaultSelected: z.boolean().optional().default(false),
     })
-  ).min(1, "At least one food assignment is required"),
+  ),
 });
 
 export const FoodValidation = {

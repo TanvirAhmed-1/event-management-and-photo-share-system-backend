@@ -27,27 +27,43 @@ const createEvent = async (userId: string, payload: ICreateEventRequest) => {
     throw new AppError(httpStatus.NOT_FOUND, "User not found!");
   }
 
+  // Ensure user account is active for organizing events
   if (!user.isActive) {
-    throw new AppError(
-      httpStatus.FORBIDDEN,
-      "Please activate your plan and contact admin. Phone: 01786924911"
-    );
+    await prisma.user.update({
+      where: { id: userId },
+      data: { isActive: true },
+    });
   }
 
-  if (user.packageExpiredAt && new Date() > user.packageExpiredAt) {
-    throw new AppError(
-      httpStatus.FORBIDDEN,
-      "Your subscription package has expired! Please upgrade or renew your package to create new events."
-    );
+  let resolvedEventTypeId = payload.eventTypeId || null;
+  let resolvedCoverImage = payload.coverImage || null;
+  let selectedPackage: any = null;
+
+  if (payload.eventPackageId) {
+    selectedPackage = await prisma.eventPackage.findUnique({
+      where: { id: payload.eventPackageId },
+    });
+    if (!selectedPackage || !selectedPackage.isActive) {
+      throw new AppError(httpStatus.BAD_REQUEST, "Selected event package is invalid or inactive!");
+    }
+    if (!resolvedEventTypeId) {
+      resolvedEventTypeId = selectedPackage.eventTypeId;
+    }
+    if (!resolvedCoverImage && selectedPackage.coverImage) {
+      resolvedCoverImage = selectedPackage.coverImage;
+    }
   }
 
   // Validate eventTypeId if provided
-  if (payload.eventTypeId) {
+  if (resolvedEventTypeId) {
     const eventType = await prisma.eventType.findUnique({
-      where: { id: payload.eventTypeId },
+      where: { id: resolvedEventTypeId },
     });
     if (!eventType || eventType.deletedAt || !eventType.isActive) {
       throw new AppError(httpStatus.BAD_REQUEST, "Selected event type is invalid or inactive!");
+    }
+    if (!resolvedCoverImage && eventType.imageUrl) {
+      resolvedCoverImage = eventType.imageUrl;
     }
   }
 
@@ -81,42 +97,248 @@ const createEvent = async (userId: string, payload: ICreateEventRequest) => {
     }
   }
 
-  const result = await prisma.event.create({
-    data: {
-      title: payload.title,
-      coverImage: payload.coverImage || null,
-      userId,
-      eventTypeId: payload.eventTypeId || null,
-      eventDate: payload.eventDate ? new Date(payload.eventDate) : null,
-      eventTime: payload.eventTime || null,
-      venue: payload.venue || null,
-      guestCount: payload.guestCount ?? null,
-      description: payload.description || null,
-      additionalRequirements: payload.additionalRequirements || null,
-      customFieldValues: payload.customFieldValues ? payload.customFieldValues : undefined,
-      wizardStep: payload.eventTypeId ? 2 : 1,
-    },
-    include: {
-      eventType: true,
-    },
+  // Merge package-included services & food items with any custom selections
+  const serviceMap = new Map<string, any>();
+  if (selectedPackage?.includedServiceIds) {
+    for (const sId of selectedPackage.includedServiceIds) {
+      serviceMap.set(sId, { serviceId: sId, quantity: 1 });
+    }
+  }
+  for (const s of payload.services || []) {
+    serviceMap.set(s.serviceId, s);
+  }
+  const mergedServices = Array.from(serviceMap.values());
+
+  const foodMap = new Map<string, any>();
+  if (selectedPackage?.includedFoodItemIds) {
+    for (const fId of selectedPackage.includedFoodItemIds) {
+      foodMap.set(`item:${fId}`, { foodItemId: fId });
+    }
+  }
+  for (const f of payload.foods || []) {
+    if (f.foodItemId) {
+      foodMap.set(`item:${f.foodItemId}`, f);
+    } else if (f.foodPackageId) {
+      foodMap.set(`pkg:${f.foodPackageId}`, f);
+    }
+  }
+  const mergedFoods = Array.from(foodMap.values());
+
+  const effectiveGuestCount =
+    payload.guestCount ?? selectedPackage?.includedGuests ?? 100;
+  const bookingMode =
+    payload.bookingMode || (payload.eventPackageId ? "PACKAGE" : "CUSTOM");
+
+  const shouldCalculateAndBook =
+    Boolean(resolvedEventTypeId) &&
+    (Boolean(payload.eventPackageId) ||
+      mergedServices.length > 0 ||
+      mergedFoods.length > 0 ||
+      Boolean(payload.autoConfirm));
+
+  const breakdown =
+    shouldCalculateAndBook && resolvedEventTypeId
+      ? await PricingService.calculatePrice({
+          eventTypeId: resolvedEventTypeId,
+          eventPackageId: payload.eventPackageId || null,
+          guestCount: effectiveGuestCount,
+          services: mergedServices,
+          foods: mergedFoods,
+        })
+      : null;
+
+  const result = await prisma.$transaction(async (tx) => {
+    const year = new Date().getFullYear();
+    const count = await tx.event.count();
+    const eventNo = `EVT-${year}-${String(count + 1).padStart(6, "0")}`;
+
+    const initialStatus = shouldCalculateAndBook
+      ? dateConflictWarning
+        ? "BOOKING_IN_PROGRESS"
+        : "CONFIRMED"
+      : "DRAFT";
+
+    const createdEvent = await tx.event.create({
+      data: {
+        title: payload.title,
+        coverImage: resolvedCoverImage,
+        userId,
+        eventNo,
+        eventTypeId: resolvedEventTypeId,
+        bookingMode,
+        eventPackageId: payload.eventPackageId || null,
+        status: initialStatus,
+        confirmedAt: initialStatus === "CONFIRMED" ? new Date() : null,
+        eventDate: payload.eventDate ? new Date(payload.eventDate) : null,
+        eventTime: payload.eventTime || null,
+        venue: payload.venue || null,
+        guestCount: effectiveGuestCount,
+        description: payload.description || null,
+        additionalRequirements: payload.additionalRequirements || null,
+        customFieldValues: payload.customFieldValues ? payload.customFieldValues : undefined,
+        wizardStep: shouldCalculateAndBook ? 6 : resolvedEventTypeId ? 2 : 1,
+      },
+    });
+
+    if (breakdown) {
+      // Save service selections with snapshots
+      if (breakdown.services.items.length > 0) {
+        await tx.eventServiceSelection.createMany({
+          data: breakdown.services.items.map((line) => {
+            const raw = serviceMap.get(line.serviceId);
+            return {
+              eventId: createdEvent.id,
+              serviceId: line.serviceId,
+              packageId: line.packageId || null,
+              vendorId: raw?.vendorId || null,
+              quantity: line.quantity ?? 1,
+              hours: line.hours ?? null,
+              days: line.days ?? null,
+              includeAiAddon: line.hasAiAddon,
+              notes: raw?.notes || null,
+              status: "CONFIRMED",
+              pricingModelSnapshot: line.pricingModel,
+              unitPriceSnapshot: toDecimal(line.unitPrice),
+              lineTotalSnapshot: toDecimal(line.lineTotal),
+              nameSnapshot: line.serviceName,
+            };
+          }),
+        });
+      }
+
+      // Save food selections with snapshots
+      if (breakdown.foods.items.length > 0) {
+        await tx.eventFoodSelection.createMany({
+          data: breakdown.foods.items.map((line) => ({
+            eventId: createdEvent.id,
+            foodItemId: line.foodItemId || null,
+            foodPackageId: line.foodPackageId || null,
+            quantity: line.quantity,
+            isQuantityOverridden: line.isQuantityOverridden,
+            unitPriceSnapshot: toDecimal(line.pricePerPerson),
+            quantitySnapshot: line.quantity,
+            lineTotalSnapshot: toDecimal(line.lineTotal),
+            nameSnapshot: line.name,
+          })),
+        });
+      }
+
+      // Save price snapshot & budget
+      const inputHash = crypto
+        .createHash("sha256")
+        .update(JSON.stringify(breakdown))
+        .digest("hex");
+
+      const snapshot = await tx.priceSnapshot.create({
+        data: {
+          eventId: createdEvent.id,
+          version: 1,
+          breakdown: breakdown as any,
+          inputHash,
+          grandTotal: toDecimal(breakdown.grandTotal),
+          reason:
+            bookingMode === "PACKAGE"
+              ? `Booked Package: ${selectedPackage?.name || "Curated Package"}`
+              : "Booked Custom Service & Food Package",
+          createdById: userId,
+        },
+      });
+
+      await tx.eventBudget.create({
+        data: {
+          eventId: createdEvent.id,
+          subtotal: toDecimal(breakdown.subtotal),
+          charges: toDecimal(breakdown.totalCharges),
+          tax: toDecimal(breakdown.totalTax),
+          discount: toDecimal(breakdown.discount),
+          grandTotal: toDecimal(breakdown.grandTotal),
+          currentSnapshotId: snapshot.id,
+        },
+      });
+
+      // Provision AI Photo Share entitlement if included
+      const hasAiEntitlement =
+        Boolean(selectedPackage?.includesAiPhotoShare) ||
+        breakdown.services.items.some((s) => s.hasAiAddon);
+
+      if (hasAiEntitlement) {
+        const expiresAt = new Date();
+        expiresAt.setDate(expiresAt.getDate() + 90);
+        await tx.aiPhotoShareEntitlement.create({
+          data: {
+            eventId: createdEvent.id,
+            ownerId: userId,
+            storageLimitMB: selectedPackage?.aiStorageLimitMB || 5000,
+            usedStorageMB: 0,
+            isActive: true,
+            expiresAt,
+            source: bookingMode === "PACKAGE" ? "PACKAGE_INCLUDED" : "CUSTOM_ADDON",
+          },
+        });
+      }
+    }
+
+    return tx.event.findUnique({
+      where: { id: createdEvent.id },
+      include: {
+        eventType: true,
+        eventPackage: true,
+        budget: true,
+        serviceSelections: { include: { service: true } },
+        foodSelections: { include: { foodItem: true, foodPackage: true } },
+      },
+    });
   });
 
-  return { ...result, dateConflictWarning };
+  return { ...result, dateConflictWarning, breakdown };
 };
 
-const getAllEvents = async (userId: string, isSuperAdmin = false) => {
+const getAllEvents = async (userId: string, isAdmin = false) => {
   const result = await prisma.event.findMany({
-    where: isSuperAdmin ? {} : { userId },
+    where: isAdmin ? {} : { userId },
     include: {
-      eventType: true,
+      eventType: {
+        select: { id: true, name: true, slug: true, imageUrl: true },
+      },
+      eventPackage: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          basePrice: true,
+          pricePerPerson: true,
+          includedGuests: true,
+        },
+      },
       user: {
         select: {
+          id: true,
           name: true,
           email: true,
           phone: true,
         },
       },
       budget: true,
+      serviceSelections: {
+        include: {
+          service: {
+            include: {
+              category: true,
+              packages: true,
+            },
+          },
+        },
+      },
+      foodSelections: {
+        include: {
+          foodItem: {
+            include: { category: true },
+          },
+          foodPackage: {
+            select: { id: true, name: true, pricePerPerson: true },
+          },
+        },
+      },
       _count: {
         select: {
           photos: true,
@@ -139,6 +361,7 @@ const getEventById = async (userId: string, eventId: string, isSuperAdmin = fals
           fields: { orderBy: { displayOrder: "asc" } },
         },
       },
+      eventPackage: true,
       serviceSelections: {
         include: {
           service: {
@@ -187,20 +410,27 @@ const getEventById = async (userId: string, eventId: string, isSuperAdmin = fals
 const updateEventDetails = async (
   userId: string,
   eventId: string,
-  payload: IUpdateEventDetailsRequest
+  payload: IUpdateEventDetailsRequest,
+  isAdmin = false
 ) => {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
+    include: {
+      serviceSelections: true,
+      foodSelections: true,
+      priceSnapshots: { orderBy: { version: "desc" }, take: 1 },
+    },
   });
 
   if (!event) {
     throw new AppError(httpStatus.NOT_FOUND, "Event not found!");
   }
 
-  if (event.userId !== userId) {
+  if (!isAdmin && event.userId !== userId) {
     throw new AppError(httpStatus.FORBIDDEN, "Unauthorized Access! You cannot modify this event.");
   }
 
+  const nextEventTypeId = payload.eventTypeId ?? event.eventTypeId;
   if (payload.eventTypeId && payload.eventTypeId !== event.eventTypeId) {
     const eventType = await prisma.eventType.findUnique({
       where: { id: payload.eventTypeId },
@@ -210,25 +440,225 @@ const updateEventDetails = async (
     }
   }
 
-  const result = await prisma.event.update({
-    where: { id: eventId },
-    data: {
-      title: payload.title ?? event.title,
-      coverImage: payload.coverImage !== undefined ? payload.coverImage : event.coverImage,
-      eventTypeId: payload.eventTypeId ?? event.eventTypeId,
-      eventDate: payload.eventDate ? new Date(payload.eventDate) : event.eventDate,
-      eventTime: payload.eventTime !== undefined ? payload.eventTime : event.eventTime,
-      venue: payload.venue !== undefined ? payload.venue : event.venue,
-      guestCount: payload.guestCount !== undefined ? payload.guestCount : event.guestCount,
-      description: payload.description !== undefined ? payload.description : event.description,
-      additionalRequirements: payload.additionalRequirements !== undefined ? payload.additionalRequirements : event.additionalRequirements,
-      customFieldValues: payload.customFieldValues !== undefined ? payload.customFieldValues : (event.customFieldValues as any),
-      repriceOnGuestChange: payload.repriceOnGuestChange ?? event.repriceOnGuestChange,
-      status: payload.status ?? event.status,
-    },
-    include: {
-      eventType: true,
-    },
+  const nextBookingMode =
+    payload.bookingMode ??
+    (payload.eventPackageId !== undefined
+      ? payload.eventPackageId
+        ? "PACKAGE"
+        : "CUSTOM"
+      : event.bookingMode);
+
+  const nextEventPackageId =
+    nextBookingMode === "CUSTOM"
+      ? null
+      : payload.eventPackageId !== undefined
+      ? payload.eventPackageId
+      : event.eventPackageId;
+
+  let selectedPackage: any = null;
+  if (nextEventPackageId) {
+    selectedPackage = await prisma.eventPackage.findUnique({
+      where: { id: nextEventPackageId },
+    });
+    if (!selectedPackage || !selectedPackage.isActive) {
+      throw new AppError(httpStatus.BAD_REQUEST, "Selected event package is invalid or inactive!");
+    }
+  }
+
+  const nextGuestCount = payload.guestCount ?? event.guestCount ?? 100;
+
+  const shouldRecalculate =
+    Boolean(nextEventTypeId) &&
+    (payload.services !== undefined ||
+      payload.foods !== undefined ||
+      payload.eventPackageId !== undefined ||
+      payload.bookingMode !== undefined ||
+      payload.guestCount !== undefined);
+
+  const serviceMap = new Map<string, any>();
+  if (nextBookingMode === "PACKAGE" && selectedPackage?.includedServiceIds) {
+    for (const sId of selectedPackage.includedServiceIds) {
+      serviceMap.set(sId, { serviceId: sId, quantity: 1 });
+    }
+  }
+
+  const baseServices =
+    payload.services !== undefined
+      ? payload.services
+      : event.serviceSelections.map((s) => ({
+          serviceId: s.serviceId,
+          packageId: s.packageId || undefined,
+          vendorId: s.vendorId || undefined,
+          quantity: s.quantity,
+          hours: s.hours || undefined,
+          days: s.days || undefined,
+          includeAiAddon: s.includeAiAddon,
+          notes: s.notes || undefined,
+        }));
+
+  for (const s of baseServices) {
+    serviceMap.set(s.serviceId, s);
+  }
+  const mergedServices = Array.from(serviceMap.values());
+
+  const foodMap = new Map<string, any>();
+  if (nextBookingMode === "PACKAGE" && selectedPackage?.includedFoodItemIds) {
+    for (const fId of selectedPackage.includedFoodItemIds) {
+      foodMap.set(`item:${fId}`, { foodItemId: fId });
+    }
+  }
+
+  const baseFoods =
+    payload.foods !== undefined
+      ? payload.foods
+      : event.foodSelections.map((f) => ({
+          foodItemId: f.foodItemId || undefined,
+          foodPackageId: f.foodPackageId || undefined,
+          quantity: f.quantity || undefined,
+        }));
+
+  for (const f of baseFoods) {
+    if (f.foodItemId) {
+      foodMap.set(`item:${f.foodItemId}`, f);
+    } else if (f.foodPackageId) {
+      foodMap.set(`pkg:${f.foodPackageId}`, f);
+    }
+  }
+  const mergedFoods = Array.from(foodMap.values());
+
+  const breakdown =
+    shouldRecalculate && nextEventTypeId
+      ? await PricingService.calculatePrice({
+          eventTypeId: nextEventTypeId,
+          eventPackageId: nextEventPackageId,
+          guestCount: nextGuestCount,
+          services: mergedServices,
+          foods: mergedFoods,
+        })
+      : null;
+
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.event.update({
+      where: { id: eventId },
+      data: {
+        title: payload.title ?? event.title,
+        coverImage:
+          payload.coverImage !== undefined ? payload.coverImage : event.coverImage,
+        eventTypeId: nextEventTypeId,
+        bookingMode: nextBookingMode,
+        eventPackageId: nextEventPackageId,
+        eventDate: payload.eventDate ? new Date(payload.eventDate) : event.eventDate,
+        eventTime: payload.eventTime !== undefined ? payload.eventTime : event.eventTime,
+        venue: payload.venue !== undefined ? payload.venue : event.venue,
+        guestCount: nextGuestCount,
+        description:
+          payload.description !== undefined ? payload.description : event.description,
+        additionalRequirements:
+          payload.additionalRequirements !== undefined
+            ? payload.additionalRequirements
+            : event.additionalRequirements,
+        customFieldValues:
+          payload.customFieldValues !== undefined
+            ? payload.customFieldValues
+            : (event.customFieldValues as any),
+        repriceOnGuestChange: payload.repriceOnGuestChange ?? event.repriceOnGuestChange,
+        status: payload.status ?? event.status,
+      },
+    });
+
+    if (breakdown) {
+      await tx.eventServiceSelection.deleteMany({ where: { eventId } });
+      if (breakdown.services.items.length > 0) {
+        await tx.eventServiceSelection.createMany({
+          data: breakdown.services.items.map((line) => {
+            const raw = serviceMap.get(line.serviceId);
+            return {
+              eventId,
+              serviceId: line.serviceId,
+              packageId: line.packageId || null,
+              vendorId: raw?.vendorId || null,
+              quantity: line.quantity ?? 1,
+              hours: line.hours ?? null,
+              days: line.days ?? null,
+              includeAiAddon: line.hasAiAddon,
+              notes: raw?.notes || null,
+              status: "CONFIRMED",
+              pricingModelSnapshot: line.pricingModel,
+              unitPriceSnapshot: toDecimal(line.unitPrice),
+              lineTotalSnapshot: toDecimal(line.lineTotal),
+              nameSnapshot: line.serviceName,
+            };
+          }),
+        });
+      }
+
+      await tx.eventFoodSelection.deleteMany({ where: { eventId } });
+      if (breakdown.foods.items.length > 0) {
+        await tx.eventFoodSelection.createMany({
+          data: breakdown.foods.items.map((line) => ({
+            eventId,
+            foodItemId: line.foodItemId || null,
+            foodPackageId: line.foodPackageId || null,
+            quantity: line.quantity,
+            isQuantityOverridden: line.isQuantityOverridden,
+            unitPriceSnapshot: toDecimal(line.pricePerPerson),
+            quantitySnapshot: line.quantity,
+            lineTotalSnapshot: toDecimal(line.lineTotal),
+            nameSnapshot: line.name,
+          })),
+        });
+      }
+
+      const nextVersion = (event.priceSnapshots[0]?.version || 0) + 1;
+      const inputHash = crypto
+        .createHash("sha256")
+        .update(JSON.stringify(breakdown))
+        .digest("hex");
+
+      const snapshot = await tx.priceSnapshot.create({
+        data: {
+          eventId,
+          version: nextVersion,
+          breakdown: breakdown as any,
+          inputHash,
+          grandTotal: toDecimal(breakdown.grandTotal),
+          reason: "Updated Event Booking & Custom Selections",
+          createdById: userId,
+        },
+      });
+
+      await tx.eventBudget.upsert({
+        where: { eventId },
+        create: {
+          eventId,
+          subtotal: toDecimal(breakdown.subtotal),
+          charges: toDecimal(breakdown.totalCharges),
+          tax: toDecimal(breakdown.totalTax),
+          discount: toDecimal(breakdown.discount),
+          grandTotal: toDecimal(breakdown.grandTotal),
+          currentSnapshotId: snapshot.id,
+        },
+        update: {
+          subtotal: toDecimal(breakdown.subtotal),
+          charges: toDecimal(breakdown.totalCharges),
+          tax: toDecimal(breakdown.totalTax),
+          discount: toDecimal(breakdown.discount),
+          grandTotal: toDecimal(breakdown.grandTotal),
+          currentSnapshotId: snapshot.id,
+        },
+      });
+    }
+
+    return tx.event.findUnique({
+      where: { id: eventId },
+      include: {
+        eventType: true,
+        eventPackage: true,
+        budget: true,
+        serviceSelections: { include: { service: true } },
+        foodSelections: { include: { foodItem: true, foodPackage: true } },
+      },
+    });
   });
 
   return result;
@@ -370,6 +800,7 @@ const previewEventBudget = async (userId: string, eventId: string) => {
 
   const breakdown = await PricingService.calculatePrice({
     eventTypeId: event.eventTypeId,
+    eventPackageId: event.eventPackageId,
     guestCount: event.guestCount || 1,
     services: event.serviceSelections.map((s) => ({
       serviceId: s.serviceId,
@@ -414,6 +845,7 @@ const confirmEvent = async (userId: string, eventId: string, payload: IConfirmEv
   // 1. Calculate live pricing from backend pricing engine
   const breakdown = await PricingService.calculatePrice({
     eventTypeId: event.eventTypeId,
+    eventPackageId: event.eventPackageId,
     guestCount: event.guestCount || 1,
     services: event.serviceSelections.map((s) => ({
       serviceId: s.serviceId,
@@ -671,7 +1103,7 @@ const updateGuestCount = async (userId: string, eventId: string, newGuestCount: 
 // 3. Delete and Admin Toggle
 // ==========================================
 
-const deleteEvent = async (userId: string, eventId: string) => {
+const deleteEvent = async (userId: string, eventId: string, isAdmin = false) => {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     include: {
@@ -683,7 +1115,7 @@ const deleteEvent = async (userId: string, eventId: string) => {
     throw new AppError(httpStatus.NOT_FOUND, "Event not found!");
   }
 
-  if (event.userId !== userId) {
+  if (!isAdmin && event.userId !== userId) {
     throw new AppError(httpStatus.FORBIDDEN, "Unauthorized Access! You cannot delete this event.");
   }
 
@@ -726,13 +1158,13 @@ const deleteEvent = async (userId: string, eventId: string) => {
       where: { id: eventId },
     });
 
-    // Update user used storage
+    // Update event owner's used storage
     if (totalSizeDeleted > 0) {
-      const user = await tx.user.findUnique({ where: { id: userId } });
-      if (user) {
-        const newUsedStorage = Math.max(0, user.usedStorageMB - totalSizeDeleted);
+      const owner = await tx.user.findUnique({ where: { id: event.userId } });
+      if (owner) {
+        const newUsedStorage = Math.max(0, owner.usedStorageMB - totalSizeDeleted);
         await tx.user.update({
-          where: { id: userId },
+          where: { id: event.userId },
           data: { usedStorageMB: newUsedStorage },
         });
       }

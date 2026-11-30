@@ -4,6 +4,8 @@ export interface ICreateEventRequest {
   title: string;
   coverImage?: string;
   eventTypeId?: string;
+  bookingMode?: "PACKAGE" | "CUSTOM";
+  eventPackageId?: string | null;
   eventDate?: string;
   eventTime?: string;
   venue?: string;
@@ -11,12 +13,30 @@ export interface ICreateEventRequest {
   description?: string;
   additionalRequirements?: string;
   customFieldValues?: Record<string, any>;
+  services?: {
+    serviceId: string;
+    packageId?: string;
+    vendorId?: string;
+    quantity?: number;
+    hours?: number;
+    days?: number;
+    includeAiAddon?: boolean;
+    notes?: string;
+  }[];
+  foods?: {
+    foodItemId?: string;
+    foodPackageId?: string;
+    quantity?: number;
+  }[];
+  autoConfirm?: boolean;
 }
 
 export interface IUpdateEventDetailsRequest {
   title?: string;
   coverImage?: string;
   eventTypeId?: string;
+  bookingMode?: "PACKAGE" | "CUSTOM";
+  eventPackageId?: string | null;
   eventDate?: string;
   eventTime?: string;
   venue?: string;
@@ -26,6 +46,21 @@ export interface IUpdateEventDetailsRequest {
   customFieldValues?: Record<string, any>;
   repriceOnGuestChange?: RepriceMode;
   status?: EventStatus;
+  services?: {
+    serviceId: string;
+    packageId?: string;
+    vendorId?: string;
+    quantity?: number;
+    hours?: number;
+    days?: number;
+    includeAiAddon?: boolean;
+    notes?: string;
+  }[];
+  foods?: {
+    foodItemId?: string;
+    foodPackageId?: string;
+    quantity?: number;
+  }[];
 }
 
 export interface ISelectServicesRequest {
@@ -45,7 +80,7 @@ export interface ISelectFoodRequest {
   foods: {
     foodItemId?: string;
     foodPackageId?: string;
-    quantity?: number; // optional custom override
+    quantity?: number;
   }[];
 }
 

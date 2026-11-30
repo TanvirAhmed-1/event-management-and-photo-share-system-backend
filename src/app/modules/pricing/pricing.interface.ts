@@ -17,6 +17,7 @@ export interface ICalculateFoodItem {
 
 export interface IPricingCalculationInput {
   eventTypeId: string;
+  eventPackageId?: string | null;
   guestCount: number;
   services?: ICalculateServiceItem[];
   foods?: ICalculateFoodItem[];
@@ -36,6 +37,7 @@ export interface IComputedServiceLine {
   aiAddonPrice?: string;
   lineTotal: string;
   isQuotationRequired: boolean;
+  isIncludedInPackage?: boolean;
 }
 
 export interface IComputedFoodLine {
@@ -47,11 +49,24 @@ export interface IComputedFoodLine {
   quantity: number; // number of guests/persons
   isQuantityOverridden: boolean;
   lineTotal: string;
+  isIncludedInPackage?: boolean;
+}
+
+export interface IComputedEventPackageLine {
+  id: string;
+  name: string;
+  basePrice: string;
+  pricePerPerson: string;
+  includedGuests: number;
+  extraGuests: number;
+  extraGuestsTotal: string;
+  packageTotal: string;
 }
 
 export interface IPriceBreakdown {
   currency: string;
   guestCount: number;
+  eventPackage?: IComputedEventPackageLine | null;
   services: {
     items: IComputedServiceLine[];
     subtotal: string;
@@ -77,4 +92,3 @@ export interface IPriceBreakdown {
   totalTax: string;
   grandTotal: string;
 }
-

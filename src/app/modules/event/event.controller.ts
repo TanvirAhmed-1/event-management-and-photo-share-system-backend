@@ -27,7 +27,8 @@ const getAllEvents = catchAsync(async (req: Request, res: Response) => {
     throw new Error("Unauthorized Access");
   }
 
-  const result = await EventService.getAllEvents(userId, userRole === "SUPER_ADMIN");
+  const isAdmin = userRole === "SUPER_ADMIN" || userRole === "ADMIN";
+  const result = await EventService.getAllEvents(userId, isAdmin);
 
   res.status(httpStatus.OK).json({
     success: true,
@@ -44,7 +45,8 @@ const getEventById = catchAsync(async (req: Request, res: Response) => {
     throw new Error("Unauthorized Access");
   }
 
-  const result = await EventService.getEventById(userId, req.params.id, userRole === "SUPER_ADMIN");
+  const isAdmin = userRole === "SUPER_ADMIN" || userRole === "ADMIN";
+  const result = await EventService.getEventById(userId, req.params.id, isAdmin);
 
   res.status(httpStatus.OK).json({
     success: true,
@@ -56,11 +58,13 @@ const getEventById = catchAsync(async (req: Request, res: Response) => {
 
 const updateEventDetails = catchAsync(async (req: Request, res: Response) => {
   const userId = (req as AuthenticatedRequest).user?.id;
+  const userRole = (req as AuthenticatedRequest).user?.role;
   if (!userId) {
     throw new Error("Unauthorized Access");
   }
 
-  const result = await EventService.updateEventDetails(userId, req.params.id, req.body);
+  const isAdmin = userRole === "SUPER_ADMIN" || userRole === "ADMIN";
+  const result = await EventService.updateEventDetails(userId, req.params.id, req.body, isAdmin);
 
   res.status(httpStatus.OK).json({
     success: true,
@@ -156,11 +160,13 @@ const updateGuestCount = catchAsync(async (req: Request, res: Response) => {
 
 const deleteEvent = catchAsync(async (req: Request, res: Response) => {
   const userId = (req as AuthenticatedRequest).user?.id;
+  const userRole = (req as AuthenticatedRequest).user?.role;
   if (!userId) {
     throw new Error("Unauthorized Access");
   }
 
-  const result = await EventService.deleteEvent(userId, req.params.id);
+  const isAdmin = userRole === "SUPER_ADMIN" || userRole === "ADMIN";
+  const result = await EventService.deleteEvent(userId, req.params.id, isAdmin);
 
   res.status(httpStatus.OK).json({
     success: true,
@@ -172,8 +178,8 @@ const deleteEvent = catchAsync(async (req: Request, res: Response) => {
 
 const toggleEventActiveAdmin = catchAsync(async (req: Request, res: Response) => {
   const userRole = (req as AuthenticatedRequest).user?.role;
-  if (userRole !== "SUPER_ADMIN") {
-    throw new Error("Forbidden Access! Super Admin privileges required.");
+  if (userRole !== "SUPER_ADMIN" && userRole !== "ADMIN") {
+    throw new Error("Forbidden Access! Admin privileges required.");
   }
 
   const { id } = req.params;

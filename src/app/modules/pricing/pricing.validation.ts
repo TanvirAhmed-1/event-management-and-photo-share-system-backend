@@ -2,6 +2,7 @@ import { z } from "zod";
 
 const calculatePriceSchema = z.object({
   eventTypeId: z.string({ required_error: "eventTypeId is required" }).uuid("Invalid eventTypeId"),
+  eventPackageId: z.string().uuid("Invalid eventPackageId").optional().nullable(),
   guestCount: z.number({ required_error: "guestCount is required" }).int().positive(),
   services: z
     .array(
@@ -31,4 +32,3 @@ const calculatePriceSchema = z.object({
 export const PricingValidation = {
   calculatePriceSchema,
 };
-

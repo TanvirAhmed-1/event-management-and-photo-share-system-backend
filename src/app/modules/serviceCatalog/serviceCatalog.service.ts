@@ -236,10 +236,13 @@ const getAllServices = async (query: {
     where,
     include: {
       category: true,
-      packages: { where: { isActive: true } },
+      packages: { where: { isActive: true }, orderBy: { price: "asc" } },
       _count: { select: { eventTypes: true } },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: [
+      { category: { displayOrder: "asc" } },
+      { createdAt: "asc" },
+    ],
   });
 
   return result;
@@ -250,7 +253,7 @@ const getServiceById = async (id: string) => {
     where: { id },
     include: {
       category: true,
-      packages: { where: { isActive: true } },
+      packages: { where: { isActive: true }, orderBy: { price: "asc" } },
       eventTypes: {
         include: {
           eventType: { select: { id: true, name: true, slug: true, isActive: true } },
@@ -416,7 +419,7 @@ const getServicesByEventType = async (eventTypeId: string, includeInactive = fal
       service: {
         include: {
           category: true,
-          packages: { where: { isActive: true } },
+          packages: { where: { isActive: true }, orderBy: { price: "asc" } },
         },
       },
     },

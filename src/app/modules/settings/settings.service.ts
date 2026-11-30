@@ -13,7 +13,6 @@ const getPlatformSettings = async () => {
         allowSameDateRequests: true,
         warnAdminOnSameDate: true,
         serviceCities: [],
-        serviceCities: [],
       },
     });
   }
@@ -51,7 +50,6 @@ const updatePlatformSettings = async (payload: {
       ...(payload.warnAdminOnSameDate !== undefined
         ? { warnAdminOnSameDate: Boolean(payload.warnAdminOnSameDate) }
         : {}),
-      ...(cleanCities !== undefined ? { serviceCities: cleanCities } : {}),
       ...(cleanCities !== undefined ? { serviceCities: cleanCities } : {}),
     },
   });

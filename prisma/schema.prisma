@@ -92,10 +92,13 @@ model Event {
   photos Photo[]
 
   // ---- Dynamic event engine (all nullable => backward compatible) ----
-  eventNo                String?     @unique
+  eventNo                String?       @unique
   eventTypeId            String?
-  eventType              EventType?  @relation(fields: [eventTypeId], references: [id], onDelete: Restrict)
-  status                 EventStatus @default(DRAFT)
+  eventType              EventType?    @relation(fields: [eventTypeId], references: [id], onDelete: Restrict)
+  bookingMode            String        @default("CUSTOM") // PACKAGE | CUSTOM
+  eventPackageId         String?
+  eventPackage           EventPackage? @relation(fields: [eventPackageId], references: [id], onDelete: SetNull)
+  status                 EventStatus   @default(DRAFT)
   wizardStep             Int         @default(1)
   eventDate              DateTime?   @db.Date
   eventTime              String?
@@ -222,16 +225,54 @@ model EventType {
   isActive              Boolean   @default(true)
   deletedAt             DateTime?
 
-  fields   EventTypeField[]
-  services EventTypeService[]
-  foods    EventTypeFood[]
-  events   Event[]
+  fields        EventTypeField[]
+  services      EventTypeService[]
+  foods         EventTypeFood[]
+  events        Event[]
+  eventPackages EventPackage[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([isActive, displayOrder])
   @@map("event_types")
+}
+
+model EventPackage {
+  id          String    @id @default(uuid())
+  name        String
+  slug        String    @unique
+  subtitle    String?
+  description String?
+  coverImage  String?
+  badge       String?
+
+  eventTypeId String
+  eventType   EventType @relation(fields: [eventTypeId], references: [id], onDelete: Cascade)
+
+  basePrice            Decimal  @db.Decimal(14, 2)
+  pricePerPerson       Decimal  @default(0) @db.Decimal(14, 2)
+  includedGuests       Int      @default(100)
+  minGuests            Int      @default(20)
+  maxGuests            Int?
+  features             String[] @default([])
+  includedServiceIds   String[] @default([])
+  includedFoodItemIds  String[] @default([])
+  includesAiPhotoShare Boolean  @default(true)
+  aiStorageLimitMB     Float    @default(5000)
+
+  isFeatured   Boolean @default(false)
+  isActive     Boolean @default(true)
+  displayOrder Int     @default(0)
+
+  events Event[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([eventTypeId, isActive])
+  @@index([isFeatured, isActive])
+  @@map("event_packages")
 }
 
 model EventTypeField {

@@ -8,10 +8,11 @@ import {
   IPriceBreakdown,
   IComputedServiceLine,
   IComputedFoodLine,
+  IComputedEventPackageLine,
 } from "./pricing.interface";
 
 const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBreakdown> => {
-  const { eventTypeId, guestCount, services = [], foods = [] } = input;
+  const { eventTypeId, eventPackageId, guestCount, services = [], foods = [] } = input;
 
   if (guestCount < 1) {
     throw new AppError(httpStatus.BAD_REQUEST, "Guest count must be at least 1");
@@ -26,113 +27,137 @@ const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBr
     throw new AppError(httpStatus.NOT_FOUND, "Event type not found or inactive!");
   }
 
-  // 2. Fetch all active service assignments for this event type
-  const eventTypeServices = await prisma.eventTypeService.findMany({
-    where: {
-      eventTypeId,
-      isActive: true,
-      service: { isActive: true, deletedAt: null },
-    },
-    include: {
-      service: {
-        include: {
-          packages: { where: { isActive: true } },
-        },
+  // 2. If eventPackageId is provided, calculate package base & extra guest cost
+  let computedEventPackage: IComputedEventPackageLine | null = null;
+  let packageSubtotal = new Prisma.Decimal(0);
+  const packageIncludedServiceSet = new Set<string>();
+  const packageIncludedFoodSet = new Set<string>();
+
+  if (eventPackageId) {
+    const pkg = await prisma.eventPackage.findUnique({
+      where: { id: eventPackageId },
+    });
+
+    if (!pkg || !pkg.isActive) {
+      throw new AppError(httpStatus.NOT_FOUND, "Selected event package not found or inactive!");
+    }
+
+    (pkg.includedServiceIds || []).forEach((id) => packageIncludedServiceSet.add(id));
+    (pkg.includedFoodItemIds || []).forEach((id) => packageIncludedFoodSet.add(id));
+
+    const basePriceDec = toDecimal(pkg.basePrice);
+    const perPersonDec = toDecimal(pkg.pricePerPerson || 0);
+    const includedGuests = pkg.includedGuests ?? 0;
+    const extraGuests = Math.max(0, guestCount - includedGuests);
+    const extraGuestsTotal = roundMoney(perPersonDec.mul(extraGuests));
+    packageSubtotal = roundMoney(basePriceDec.add(extraGuestsTotal));
+
+    computedEventPackage = {
+      id: pkg.id,
+      name: pkg.name,
+      basePrice: basePriceDec.toFixed(2),
+      pricePerPerson: perPersonDec.toFixed(2),
+      includedGuests,
+      extraGuests,
+      extraGuestsTotal: extraGuestsTotal.toFixed(2),
+      packageTotal: packageSubtotal.toFixed(2),
+    };
+  }
+
+  // 3. Fetch any optional service overrides for this event type + all active services requested
+  const requestedServiceIds = Array.from(
+    new Set([...services.map((s) => s.serviceId), ...Array.from(packageIncludedServiceSet)])
+  );
+
+  const [eventTypeServices, catalogServices] = await Promise.all([
+    prisma.eventTypeService.findMany({
+      where: {
+        eventTypeId,
+        isActive: true,
+        serviceId: requestedServiceIds.length > 0 ? { in: requestedServiceIds } : undefined,
       },
-    },
-  });
+    }),
+    requestedServiceIds.length > 0
+      ? prisma.service.findMany({
+          where: {
+            id: { in: requestedServiceIds },
+            isActive: true,
+            deletedAt: null,
+          },
+          include: {
+            packages: { where: { isActive: true } },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
 
-  const serviceAssignmentMap = new Map<string, (typeof eventTypeServices)[0]>();
-  eventTypeServices.forEach((ets) => {
-    serviceAssignmentMap.set(ets.serviceId, ets);
-  });
+  const serviceAssignmentMap = new Map(eventTypeServices.map((ets) => [ets.serviceId, ets]));
+  const serviceMap = new Map(catalogServices.map((srv) => [srv.id, srv]));
 
-  // 3. Fetch all active food assignments for this event type
-  const eventTypeFoods = await prisma.eventTypeFood.findMany({
-    where: {
-      eventTypeId,
-      isActive: true,
-    },
-    include: {
-      foodCategory: {
-        include: {
-          items: { where: { isActive: true, deletedAt: null } },
-        },
-      },
-      foodItem: true,
-      foodPackage: {
-        include: {
-          items: { include: { foodItem: true } },
-        },
-      },
-    },
-  });
+  // 4. Fetch any optional food overrides for this event type + all active food items/packages requested
+  const requestedFoodItemIds = Array.from(
+    new Set([
+      ...foods.map((f) => f.foodItemId).filter(Boolean) as string[],
+      ...Array.from(packageIncludedFoodSet),
+    ])
+  );
+  const requestedFoodPkgIds = foods
+    .map((f) => f.foodPackageId)
+    .filter(Boolean) as string[];
 
-  // Map allowed food items and packages
-  const allowedFoodItems = new Map<string, { pricePerPerson: Prisma.Decimal; name: string; category?: string; allowOverride: boolean; minOrder: number; maxOrder?: number | null }>();
-  const allowedFoodCombos = new Map<string, { pricePerPerson: Prisma.Decimal; name: string; minPersons: number }>();
-  const excludedFoodItemIds = new Set<string>();
+  const [eventTypeFoods, catalogFoodItems, catalogFoodPackages] = await Promise.all([
+    prisma.eventTypeFood.findMany({
+      where: { eventTypeId, isActive: true },
+    }),
+    requestedFoodItemIds.length > 0
+      ? prisma.foodItem.findMany({
+          where: {
+            id: { in: requestedFoodItemIds },
+            isActive: true,
+            deletedAt: null,
+          },
+          include: { category: true },
+        })
+      : Promise.resolve([]),
+    requestedFoodPkgIds.length > 0
+      ? prisma.foodPackage.findMany({
+          where: {
+            id: { in: requestedFoodPkgIds },
+            isActive: true,
+          },
+        })
+      : Promise.resolve([]),
+  ]);
 
-  eventTypeFoods.forEach((etf) => {
-    if (etf.isExcluded && etf.foodItemId) {
-      excludedFoodItemIds.add(etf.foodItemId);
-    }
-  });
-
-  eventTypeFoods.forEach((etf) => {
-    if (etf.foodItem && etf.foodItem.isActive && !etf.foodItem.deletedAt && !etf.isExcluded) {
-      allowedFoodItems.set(etf.foodItem.id, {
-        pricePerPerson: etf.priceOverride ?? etf.foodItem.pricePerPerson,
-        name: etf.foodItem.name,
-        allowOverride: etf.allowQuantityOverride ?? etf.foodItem.allowQuantityOverride,
-        minOrder: etf.minOrderOverride ?? etf.foodItem.minOrderQuantity,
-        maxOrder: etf.foodItem.maxOrderQuantity,
-      });
-    }
-
-    if (etf.foodCategory && etf.foodCategory.isActive && !etf.isExcluded) {
-      etf.foodCategory.items.forEach((item) => {
-        if (!excludedFoodItemIds.has(item.id) && !allowedFoodItems.has(item.id)) {
-          allowedFoodItems.set(item.id, {
-            pricePerPerson: etf.priceOverride ?? item.pricePerPerson,
-            name: item.name,
-            category: etf.foodCategory?.name,
-            allowOverride: etf.allowQuantityOverride ?? item.allowQuantityOverride,
-            minOrder: etf.minOrderOverride ?? item.minOrderQuantity,
-            maxOrder: item.maxOrderQuantity,
-          });
-        }
-      });
-    }
-
-    if (etf.foodPackage && etf.foodPackage.isActive && !etf.isExcluded) {
-      allowedFoodCombos.set(etf.foodPackage.id, {
-        pricePerPerson: etf.priceOverride ?? etf.foodPackage.pricePerPerson,
-        name: etf.foodPackage.name,
-        minPersons: etf.minOrderOverride ?? etf.foodPackage.minPersons,
-      });
-    }
-  });
+  const foodItemOverrideMap = new Map(
+    eventTypeFoods.filter((e) => e.foodItemId).map((e) => [e.foodItemId!, e])
+  );
+  const foodPkgOverrideMap = new Map(
+    eventTypeFoods.filter((e) => e.foodPackageId).map((e) => [e.foodPackageId!, e])
+  );
+  const foodItemMap = new Map(catalogFoodItems.map((fi) => [fi.id, fi]));
+  const foodPkgMap = new Map(catalogFoodPackages.map((fp) => [fp.id, fp]));
 
   // ==========================================
-  // 4. Calculate Services
+  // 5. Calculate Services
   // ==========================================
   const computedServices: IComputedServiceLine[] = [];
   let servicesSubtotal = new Prisma.Decimal(0);
   let pendingQuotationsCount = 0;
 
   for (const s of services) {
-    const assignment = serviceAssignmentMap.get(s.serviceId);
-    if (!assignment) {
+    const service = serviceMap.get(s.serviceId);
+    if (!service) {
       throw new AppError(
         httpStatus.UNPROCESSABLE_ENTITY,
-        `Service with ID '${s.serviceId}' is not assigned or not active for event type '${eventType.name}'!`
+        `Service with ID '${s.serviceId}' was not found or is inactive!`
       );
     }
 
-    const service = assignment.service;
-    let selectedPackage = null;
+    const assignment = serviceAssignmentMap.get(s.serviceId);
+    const isIncludedInPackage = packageIncludedServiceSet.has(s.serviceId) && !s.packageId;
 
+    let selectedPackage = null;
     if (s.packageId) {
       selectedPackage = service.packages.find((p) => p.id === s.packageId);
       if (!selectedPackage) {
@@ -145,37 +170,42 @@ const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBr
 
     const effectivePricingModel = selectedPackage ? selectedPackage.pricingModel : service.pricingModel;
     const effectiveBasePrice = selectedPackage
-      ? (selectedPackage.price ? toDecimal(selectedPackage.price) : new Prisma.Decimal(0))
-      : (assignment.priceOverride ? toDecimal(assignment.priceOverride) : (service.basePrice ? toDecimal(service.basePrice) : new Prisma.Decimal(0)));
+      ? selectedPackage.price
+        ? toDecimal(selectedPackage.price)
+        : new Prisma.Decimal(0)
+      : assignment?.priceOverride
+      ? toDecimal(assignment.priceOverride)
+      : service.basePrice
+      ? toDecimal(service.basePrice)
+      : new Prisma.Decimal(0);
 
     let lineTotal = new Prisma.Decimal(0);
-    const qty = s.quantity ?? assignment.defaultQuantity ?? 1;
-    const hours = s.hours ?? 1;
-    const days = s.days ?? 1;
+    const qty = s.quantity ?? assignment?.defaultQuantity ?? 1;
+    const hours = s.hours ?? service.minHours ?? 1;
+    const days = s.days ?? service.minDays ?? 1;
     let isQuotationRequired = false;
 
-    // Pricing Model Calculation
-    switch (effectivePricingModel) {
-      case "FIXED":
-        lineTotal = effectiveBasePrice.mul(qty);
-        break;
-      case "PER_PERSON":
-        lineTotal = effectiveBasePrice.mul(guestCount);
-        break;
-      case "PER_HOUR":
-        lineTotal = effectiveBasePrice.mul(hours);
-        break;
-      case "PER_DAY":
-        lineTotal = effectiveBasePrice.mul(days);
-        break;
-      case "PER_UNIT":
-        lineTotal = effectiveBasePrice.mul(qty);
-        break;
-      case "CUSTOM_QUOTATION":
-        isQuotationRequired = true;
-        lineTotal = new Prisma.Decimal(0); // Quoted by vendor/admin later
-        pendingQuotationsCount++;
-        break;
+    if (!isIncludedInPackage) {
+      switch (effectivePricingModel) {
+        case "FIXED":
+        case "PER_UNIT":
+          lineTotal = effectiveBasePrice.mul(qty);
+          break;
+        case "PER_PERSON":
+          lineTotal = effectiveBasePrice.mul(guestCount);
+          break;
+        case "PER_HOUR":
+          lineTotal = effectiveBasePrice.mul(hours);
+          break;
+        case "PER_DAY":
+          lineTotal = effectiveBasePrice.mul(days);
+          break;
+        case "CUSTOM_QUOTATION":
+          isQuotationRequired = true;
+          lineTotal = new Prisma.Decimal(0);
+          pendingQuotationsCount++;
+          break;
+      }
     }
 
     // AI Photo Share add-on
@@ -199,7 +229,7 @@ const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBr
       packageId: selectedPackage?.id,
       packageName: selectedPackage?.name,
       pricingModel: effectivePricingModel,
-      unitPrice: effectiveBasePrice.toFixed(2),
+      unitPrice: isIncludedInPackage ? "0.00" : effectiveBasePrice.toFixed(2),
       quantity: qty,
       hours: effectivePricingModel === "PER_HOUR" ? hours : undefined,
       days: effectivePricingModel === "PER_DAY" ? days : undefined,
@@ -207,85 +237,68 @@ const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBr
       aiAddonPrice: hasAiAddon && addonPriceDecimal.gt(0) ? addonPriceDecimal.toFixed(2) : undefined,
       lineTotal: lineTotal.toFixed(2),
       isQuotationRequired,
+      isIncludedInPackage,
     });
   }
 
   // ==========================================
-  // 5. Calculate Food
+  // 6. Calculate Food
   // ==========================================
   const computedFoods: IComputedFoodLine[] = [];
   let foodsSubtotal = new Prisma.Decimal(0);
 
   for (const f of foods) {
     if (f.foodItemId) {
-      const item = allowedFoodItems.get(f.foodItemId);
+      const item = foodItemMap.get(f.foodItemId);
       if (!item) {
         throw new AppError(
           httpStatus.UNPROCESSABLE_ENTITY,
-          `Food item '${f.foodItemId}' is not available for event type '${eventType.name}'!`
+          `Food item '${f.foodItemId}' was not found or is inactive!`
         );
       }
 
+      const override = foodItemOverrideMap.get(f.foodItemId);
+      const isIncludedInPackage = packageIncludedFoodSet.has(f.foodItemId);
+      const effectivePricePerPerson = override?.priceOverride ?? item.pricePerPerson;
+      const effectiveQty = f.quantity && f.quantity > 0 ? f.quantity : guestCount;
       const isQuantityOverridden = Boolean(f.quantity && f.quantity !== guestCount);
-      if (isQuantityOverridden && !item.allowOverride) {
-        throw new AppError(
-          httpStatus.BAD_REQUEST,
-          `Custom quantity is not allowed for food item '${item.name}'. It must match event guest count (${guestCount}).`
-        );
-      }
 
-      const effectiveQty = isQuantityOverridden && f.quantity ? f.quantity : guestCount;
+      const lineTotal = isIncludedInPackage
+        ? new Prisma.Decimal(0)
+        : roundMoney(toDecimal(effectivePricePerPerson).mul(effectiveQty));
 
-      if (effectiveQty < item.minOrder) {
-        throw new AppError(
-          httpStatus.BAD_REQUEST,
-          `Minimum order quantity for '${item.name}' is ${item.minOrder} persons.`
-        );
-      }
-
-      if (item.maxOrder && effectiveQty > item.maxOrder) {
-        throw new AppError(
-          httpStatus.BAD_REQUEST,
-          `Maximum order quantity for '${item.name}' is ${item.maxOrder} persons.`
-        );
-      }
-
-      const lineTotal = roundMoney(item.pricePerPerson.mul(effectiveQty));
       foodsSubtotal = foodsSubtotal.add(lineTotal);
 
       computedFoods.push({
         foodItemId: f.foodItemId,
         name: item.name,
-        category: item.category,
-        pricePerPerson: item.pricePerPerson.toFixed(2),
+        category: item.category?.name,
+        pricePerPerson: isIncludedInPackage ? "0.00" : toDecimal(effectivePricePerPerson).toFixed(2),
         quantity: effectiveQty,
         isQuantityOverridden,
         lineTotal: lineTotal.toFixed(2),
+        isIncludedInPackage,
       });
     } else if (f.foodPackageId) {
-      const combo = allowedFoodCombos.get(f.foodPackageId);
+      const combo = foodPkgMap.get(f.foodPackageId);
       if (!combo) {
         throw new AppError(
           httpStatus.UNPROCESSABLE_ENTITY,
-          `Food combo '${f.foodPackageId}' is not available for event type '${eventType.name}'!`
+          `Food combo '${f.foodPackageId}' was not found or is inactive!`
         );
       }
 
+      const override = foodPkgOverrideMap.get(f.foodPackageId);
+      const effectivePricePerPerson = override?.priceOverride ?? combo.pricePerPerson;
       const effectiveQty = f.quantity ?? guestCount;
-      if (effectiveQty < combo.minPersons) {
-        throw new AppError(
-          httpStatus.BAD_REQUEST,
-          `Minimum guest count for combo '${combo.name}' is ${combo.minPersons} persons.`
-        );
-      }
 
-      const lineTotal = roundMoney(combo.pricePerPerson.mul(effectiveQty));
+      const lineTotal = roundMoney(toDecimal(effectivePricePerPerson).mul(effectiveQty));
       foodsSubtotal = foodsSubtotal.add(lineTotal);
 
       computedFoods.push({
         foodPackageId: f.foodPackageId,
         name: combo.name,
-        pricePerPerson: combo.pricePerPerson.toFixed(2),
+        pricePerPerson: toDecimal(effectivePricePerPerson).toFixed(2),
         quantity: effectiveQty,
         isQuantityOverridden: Boolean(f.quantity && f.quantity !== guestCount),
         lineTotal: lineTotal.toFixed(2),
@@ -294,11 +307,10 @@ const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBr
   }
 
   // ==========================================
-  // 6. Charges & Taxes
+  // 7. Charges & Taxes
   // ==========================================
-  const subtotalBeforeCharges = servicesSubtotal.add(foodsSubtotal);
+  const subtotalBeforeCharges = packageSubtotal.add(servicesSubtotal).add(foodsSubtotal);
 
-  // Fetch charge rules (active for this event type or global)
   const chargeRules = await prisma.chargeRule.findMany({
     where: {
       isActive: true,
@@ -324,7 +336,6 @@ const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBr
 
   const subtotalWithCharges = subtotalBeforeCharges.add(totalCharges);
 
-  // Fetch tax rules
   const taxRules = await prisma.taxRule.findMany({
     where: {
       isActive: true,
@@ -349,6 +360,7 @@ const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBr
   return {
     currency: "BDT",
     guestCount,
+    eventPackage: computedEventPackage,
     services: {
       items: computedServices,
       subtotal: servicesSubtotal.toFixed(2),
@@ -371,4 +383,3 @@ const calculatePrice = async (input: IPricingCalculationInput): Promise<IPriceBr
 export const PricingService = {
   calculatePrice,
 };
-

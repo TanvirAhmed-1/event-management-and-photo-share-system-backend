@@ -43,8 +43,7 @@ const registerUser = async (payload: IRegisterUserRequest) => {
   const packageExpiredAt = new Date();
   packageExpiredAt.setDate(packageExpiredAt.getDate() + durationDays);
 
-  const isFreePackage = targetPackage?.name.toLowerCase() === "free";
-  const isActive = isFreePackage ? true : false;
+  const isActive = true;
 
   const hashedPassword = await bcrypt.hash(payload.password!, config.bcrypt_salt_rounds);
 
