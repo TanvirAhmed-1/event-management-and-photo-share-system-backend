@@ -2,36 +2,59 @@ import prisma from "./prisma";
 
 export async function seedPackages() {
   try {
-    const count = await prisma.package.count();
-    if (count === 0) {
+    // 1. Remove any legacy "Free" (0 BDT) storage packages and detach from users
+    const freePackages = await prisma.package.findMany({
+      where: {
+        OR: [
+          { price: { lte: 0 } },
+          { name: { equals: "Free", mode: "insensitive" } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    if (freePackages.length > 0) {
+      const freeIds = freePackages.map((p) => p.id);
+      await prisma.user.updateMany({
+        where: { packageId: { in: freeIds } },
+        data: {
+          packageId: null,
+          packageActivatedAt: null,
+          packageExpiredAt: null,
+        },
+      });
+      await prisma.package.deleteMany({
+        where: { id: { in: freeIds } },
+      });
+      console.log(`Removed ${freeIds.length} Free storage package(s) from database.`);
+    }
+
+    // 2. Seed paid storage plans only if none exist
+    const paidCount = await prisma.package.count({
+      where: { price: { gt: 0 } },
+    });
+    if (paidCount === 0) {
       await prisma.package.createMany({
         data: [
           {
-            name: "Free",
-            storageLimitMB: 500,
-            price: 0,
-            durationDays: 1,
-            description: ["500 MB Storage", "Basic AI Matching", "Single Downloads", "1 Day Free Trial"],
-          },
-          {
             name: "Basic",
             storageLimitMB: 5120, // 5 GB
-            price: 19,
+            price: 1900,
             durationDays: 30,
             description: ["5 GB Storage", "Fast AI Matching", "ZIP Downloads", "Email Support", "30 Days Validity"],
           },
           {
             name: "Premium",
             storageLimitMB: 20480, // 20 GB
-            price: 49,
+            price: 4900,
             durationDays: 30,
             description: ["20 GB Storage", "Priority AI Matching", "ZIP Downloads", "24/7 Priority Support", "30 Days Validity"],
           },
         ],
       });
-      console.log("Packages seeded successfully!");
+      console.log("Paid storage packages seeded successfully!");
     } else {
-      console.log("Packages already exist, skipping seed.");
+      console.log("Paid storage packages already exist, skipping seed.");
     }
   } catch (error) {
     console.error("Error seeding packages:", error);

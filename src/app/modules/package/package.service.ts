@@ -2,6 +2,10 @@ import prisma from "../../utils/prisma";
 
 const getAllPackages = async () => {
   const result = await prisma.package.findMany({
+    where: {
+      price: { gt: 0 },
+      status: "ACTIVE",
+    },
     orderBy: {
       price: "asc",
     },

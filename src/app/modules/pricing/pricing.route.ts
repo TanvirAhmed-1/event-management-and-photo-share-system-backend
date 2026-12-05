@@ -12,5 +12,11 @@ router.post(
   PricingController.calculatePrice
 );
 
+router.post(
+  "/calculate",
+  validateData(PricingValidation.calculatePriceSchema),
+  PricingController.calculatePrice
+);
+
 export const PricingRoutes = router;
 

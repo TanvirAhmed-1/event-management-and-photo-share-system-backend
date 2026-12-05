@@ -19,29 +19,14 @@ const registerUser = async (payload: IRegisterUserRequest) => {
     throw new Error("User with this phone number already exists!");
   }
 
-  // Find the package to assign
-  let targetPackage = null;
-
+  // Users start with 0 MB free storage — storage unlocks only when purchasing a service or paid plan
   if (payload.packageId) {
-    targetPackage = await prisma.package.findUnique({
-      where: { id: payload.packageId },
-    });
-    if (!targetPackage) {
-      throw new Error("Selected package not found!");
-    }
-  } else {
-    // Fallback to Free package if not provided
-    targetPackage = await prisma.package.findFirst({
-      where: { name: { equals: "Free", mode: "insensitive" } },
-    });
+    throw new Error("Storage plans cannot be activated directly during registration. Purchase a service or plan after login.");
   }
 
-  const assignedPackageId = targetPackage?.id || null;
-  const durationDays = targetPackage?.durationDays || 30;
-
-  const packageActivatedAt = new Date();
-  const packageExpiredAt = new Date();
-  packageExpiredAt.setDate(packageExpiredAt.getDate() + durationDays);
+  const assignedPackageId: string | null = null;
+  const packageActivatedAt: Date | null = null;
+  const packageExpiredAt: Date | null = null;
 
   const isActive = true;
 
@@ -98,6 +83,10 @@ const loginUser = async (payload: ILoginUserRequest) => {
     throw new Error("User not found!");
   }
 
+  if (!user.isActive) {
+    throw new Error("Your account has been deactivated. Please contact Eventora support.");
+  }
+
   const isPasswordMatched = await bcrypt.compare(payload.password!, user.password);
   if (!isPasswordMatched) {
     throw new Error("Incorrect password!");
@@ -125,7 +114,34 @@ const loginUser = async (payload: ILoginUserRequest) => {
   };
 };
 
+const changePassword = async (
+  userId: string,
+  payload: { currentPassword: string; newPassword: string }
+) => {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+  });
+
+  if (!user) {
+    throw new Error("User not found!");
+  }
+
+  const isPasswordMatched = await bcrypt.compare(payload.currentPassword, user.password);
+  if (!isPasswordMatched) {
+    throw new Error("Current password is incorrect!");
+  }
+
+  const hashedPassword = await bcrypt.hash(payload.newPassword, config.bcrypt_salt_rounds);
+  await prisma.user.update({
+    where: { id: userId },
+    data: { password: hashedPassword },
+  });
+
+  return { message: "Password updated successfully!" };
+};
+
 export const AuthService = {
   registerUser,
   loginUser,
+  changePassword,
 };

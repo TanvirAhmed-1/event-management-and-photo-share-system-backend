@@ -41,10 +41,31 @@ const selectPackage = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const updateUserProfile = catchAsync(async (req: Request, res: Response) => {
+  const userId = (req as AuthenticatedRequest).user?.id;
+  if (!userId) {
+    throw new Error("Unauthorized Access");
+  }
+
+  const { name, phone } = req.body;
+  if (!name?.trim() && !phone?.trim()) {
+    throw new Error("Name or phone is required to update profile.");
+  }
+
+  const result = await UserService.updateUserProfile(userId, { name, phone });
+
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Profile updated successfully!",
+    data: result,
+  });
+});
+
 const getAllUsersAdmin = catchAsync(async (req: Request, res: Response) => {
   const userRole = (req as AuthenticatedRequest).user?.role;
-  if (userRole !== "SUPER_ADMIN") {
-    throw new Error("Forbidden Access! Super Admin privileges required.");
+  if (userRole !== "SUPER_ADMIN" && userRole !== "ADMIN") {
+    throw new Error("Forbidden Access! Admin privileges required.");
   }
 
   const result = await UserService.getAllUsersAdmin();
@@ -59,8 +80,8 @@ const getAllUsersAdmin = catchAsync(async (req: Request, res: Response) => {
 
 const toggleUserActiveAdmin = catchAsync(async (req: Request, res: Response) => {
   const userRole = (req as AuthenticatedRequest).user?.role;
-  if (userRole !== "SUPER_ADMIN") {
-    throw new Error("Forbidden Access! Super Admin privileges required.");
+  if (userRole !== "SUPER_ADMIN" && userRole !== "ADMIN") {
+    throw new Error("Forbidden Access! Admin privileges required.");
   }
 
   const { id } = req.params;
@@ -76,8 +97,8 @@ const toggleUserActiveAdmin = catchAsync(async (req: Request, res: Response) => 
 
 const selectPackageAdmin = catchAsync(async (req: Request, res: Response) => {
   const userRole = (req as AuthenticatedRequest).user?.role;
-  if (userRole !== "SUPER_ADMIN") {
-    throw new Error("Forbidden Access! Super Admin privileges required.");
+  if (userRole !== "SUPER_ADMIN" && userRole !== "ADMIN") {
+    throw new Error("Forbidden Access! Admin privileges required.");
   }
 
   const { id } = req.params;
@@ -99,6 +120,7 @@ const selectPackageAdmin = catchAsync(async (req: Request, res: Response) => {
 export const UserController = {
   getUserDashboard,
   selectPackage,
+  updateUserProfile,
   getAllUsersAdmin,
   toggleUserActiveAdmin,
   selectPackageAdmin,

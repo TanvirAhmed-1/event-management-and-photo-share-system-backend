@@ -50,13 +50,26 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
   }
 
   // Handle specific database errors or client authorization issues
-  if (err.message === "Unauthorized Access" || err.message === "Invalid or expired token!") {
+  if (
+    err.message === "Unauthorized Access" ||
+    err.message === "Invalid or expired token!" ||
+    err.message === "Incorrect password!" ||
+    err.message === "Current password is incorrect!"
+  ) {
     statusCode = httpStatus.UNAUTHORIZED;
+  } else if (
+    err.message?.includes("Forbidden") ||
+    err.message?.includes("deactivated")
+  ) {
+    statusCode = httpStatus.FORBIDDEN;
   } else if (err.message?.includes("not found")) {
     statusCode = httpStatus.NOT_FOUND;
   } else if (
     err.message?.includes("already exists") ||
-    err.message?.includes("limit exceeded")
+    err.message?.includes("limit exceeded") ||
+    err.message?.includes("required") ||
+    err.message?.includes("cannot be activated") ||
+    err.message?.includes("inactive")
   ) {
     statusCode = httpStatus.BAD_REQUEST;
   }

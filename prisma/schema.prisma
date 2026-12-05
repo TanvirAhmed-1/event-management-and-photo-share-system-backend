@@ -118,6 +118,8 @@ model Event {
   entitlement       AiPhotoShareEntitlement?
   galleryShareLinks GalleryShareLink[]
   payments          Payment[]
+  staffAssignments  EventStaffAssignment[]
+  expenses          EventExpense[]
 
   createdAt DateTime @default(now())
 
@@ -955,4 +957,95 @@ model BlogPost {
   @@index([category])
   @@index([isPublished, publishedAt])
   @@map("blog_posts")
+}
+
+// =========================================================================
+// OPERATIONS ERP: STAFF ROSTER, EVENT ASSIGNMENTS, PAYROLL, EXPENSES & DATES
+// =========================================================================
+
+model StaffMember {
+  id               String   @id @default(uuid())
+  name             String
+  phone            String   @unique
+  email            String?
+  roleTitle        String
+  department       String   @default("Operations") // Media | Decoration | Catering | Lighting & AV | Operations | Hospitality
+  employmentType   String   @default("FREELANCE")  // FULL_TIME | FREELANCE | CONTRACT
+  defaultDailyRate Decimal  @db.Decimal(12, 2)
+  payoutAccount    String?
+  isActive         Boolean  @default(true)
+
+  assignments EventStaffAssignment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([department, isActive])
+  @@map("staff_members")
+}
+
+model EventStaffAssignment {
+  id            String      @id @default(uuid())
+  eventId       String
+  event         Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  staffMemberId String
+  staffMember   StaffMember @relation(fields: [staffMemberId], references: [id], onDelete: Cascade)
+
+  position        String
+  shiftStart      String?
+  shiftEnd        String?
+  baseWage        Decimal   @db.Decimal(12, 2)
+  bonusAmount     Decimal   @default(0) @db.Decimal(12, 2)
+  allowanceAmount Decimal   @default(0) @db.Decimal(12, 2)
+  totalPayable    Decimal   @db.Decimal(12, 2)
+  paidAmount      Decimal   @default(0) @db.Decimal(12, 2)
+  paymentStatus   String    @default("UNPAID") // UNPAID | PARTIAL | PAID
+  paymentMethod   String?   // CASH | BKASH | NAGAD | BANK
+  paidAt          DateTime?
+  notes           String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([eventId, staffMemberId])
+  @@index([eventId])
+  @@index([staffMemberId])
+  @@index([paymentStatus])
+  @@map("event_staff_assignments")
+}
+
+model EventExpense {
+  id      String @id @default(uuid())
+  eventId String
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  category      String   @default("OTHER") // VENUE | CATERING_RAW | DECORATION_PROPS | TRANSPORT | EQUIPMENT_RENTAL | LIGHTING_AV | MARKETING | OTHER
+  title         String
+  vendorName    String?
+  amount        Decimal  @db.Decimal(12, 2)
+  paidAmount    Decimal  @default(0) @db.Decimal(12, 2)
+  paymentStatus String   @default("PAID") // PAID | PARTIAL | UNPAID
+  expenseDate   DateTime @default(now())
+  notes         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([eventId])
+  @@index([category])
+  @@map("event_expenses")
+}
+
+model EventDateBlock {
+  id                String   @id @default(uuid())
+  date              DateTime @unique @db.Date
+  status            String   @default("BLOCKED") // BLOCKED | VIP_RESERVED | HOLIDAY | OPEN_OVERRIDE
+  maxEventsOverride Int?
+  reason            String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([date])
+  @@map("event_date_blocks")
 }

@@ -3,6 +3,7 @@ import cloudinary from "../../utils/cloudinary";
 import axios from "axios";
 import config from "../../config";
 import { IMulterFile } from "./photo.interface";
+import { UserService } from "../user/user.service";
 
 const uploadPhotos = async (
   userId: string,
@@ -34,45 +35,34 @@ const uploadPhotos = async (
     throw new Error("Unauthorized Access! You do not own this event.");
   }
 
-  // 2. Storage Limit Check
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    include: { package: true },
-  });
+  // 2. Service-Unlocked & Paid Plan Storage Check (0 MB free storage policy)
+  const storageAccess = await UserService.computeUserStorageAccess(userId);
+  const user = storageAccess.user;
 
-  if (!user) {
-    // Delete files from Cloudinary
-    for (const file of files) {
-      if (file.filename) await cloudinary.uploader.destroy(file.filename);
-    }
-    throw new Error("User not found!");
-  }
-
-  // Check subscription expiration & user active status
+  // Check user active status
   if (!user.isActive) {
-    // Delete files from Cloudinary
     for (const file of files) {
       if (file.filename) await cloudinary.uploader.destroy(file.filename);
     }
-    throw new Error("Please activate your plan and contact admin. Phone: 01786924911");
+    throw new Error("Please activate your account and contact admin.");
   }
 
-  if (user.packageExpiredAt && new Date() > user.packageExpiredAt) {
-    // Delete files from Cloudinary
+  if (!storageAccess.hasActiveStorage || storageAccess.totalStorageLimitMB <= 0) {
     for (const file of files) {
       if (file.filename) await cloudinary.uploader.destroy(file.filename);
     }
-    throw new Error("Your subscription package has expired! Please upgrade or renew your package to upload photos.");
+    throw new Error(
+      "No active photo storage! Please book an Event Package or purchase an AI Photo Storage / Photography service to unlock uploads."
+    );
   }
 
   // Calculate total upload size in MB
   const uploadSizeMB = files.reduce((acc, file) => {
-    // Multer size is in bytes
     const sizeInMB = file.size / (1024 * 1024);
     return acc + sizeInMB;
   }, 0);
 
-  const storageLimit = user.package?.storageLimitMB || 0;
+  const storageLimit = storageAccess.totalStorageLimitMB;
   const currentUsed = user.usedStorageMB;
 
   if (currentUsed + uploadSizeMB > storageLimit) {

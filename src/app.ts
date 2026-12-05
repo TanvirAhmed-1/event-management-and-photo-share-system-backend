@@ -4,12 +4,33 @@ import notFoundHandler from "./app/middlewares/notFoundHandler";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import config from "./app/config";
 import { BaseRouter } from "./app/routes";
 
 const app: Application = express();
 
+// Trust first reverse proxy (Render, Railway, Nginx, Vercel) for accurate IP rate limiting
+app.set("trust proxy", 1);
+
+const allowedOrigins = config.client_url
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 app.use(helmet());
-app.use(cors());
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.includes(origin)) return callback(null, true);
+      if (config.env !== "production" && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Not allowed by CORS"));
+    },
+    credentials: true,
+  })
+);
 
 // Global rate limit + stricter limit for auth endpoints
 app.use(

@@ -13,6 +13,9 @@ import { PricingRoutes } from "../modules/pricing/pricing.route";
 import { SettingsRoutes } from "../modules/settings/settings.route";
 import { BlogRoutes } from "../modules/blog/blog.route";
 import { UploadRoutes } from "../modules/upload/upload.route";
+import { EventPackageRoutes } from "../modules/eventPackage/eventPackage.route";
+import { VendorRoutes } from "../modules/vendor/vendor.route";
+import { OperationsRoutes } from "../modules/operations/operations.route";
 
 const router = Router();
 
@@ -72,6 +75,18 @@ const moduleRoutes = [
   {
     path: "/upload",
     route: UploadRoutes,
+  },
+  {
+    path: "/event-packages",
+    route: EventPackageRoutes,
+  },
+  {
+    path: "/vendors",
+    route: VendorRoutes,
+  },
+  {
+    path: "/operations",
+    route: OperationsRoutes,
   },
 ];
 

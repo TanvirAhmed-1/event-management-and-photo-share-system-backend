@@ -5,9 +5,10 @@ import auth from "../../middlewares/auth";
 const router = Router();
 
 router.get("/dashboard", auth(), UserController.getUserDashboard);
+router.patch("/profile", auth(), UserController.updateUserProfile);
 router.post("/select-package", auth(), UserController.selectPackage);
-router.get("/admin/users", auth(), UserController.getAllUsersAdmin);
-router.patch("/admin/users/:id/toggle-active", auth(), UserController.toggleUserActiveAdmin);
-router.patch("/admin/users/:id/update-package", auth(), UserController.selectPackageAdmin);
+router.get("/admin/users", auth("SUPER_ADMIN", "ADMIN"), UserController.getAllUsersAdmin);
+router.patch("/admin/users/:id/toggle-active", auth("SUPER_ADMIN", "ADMIN"), UserController.toggleUserActiveAdmin);
+router.patch("/admin/users/:id/update-package", auth("SUPER_ADMIN", "ADMIN"), UserController.selectPackageAdmin);
 
 export const UserRoutes = router;
