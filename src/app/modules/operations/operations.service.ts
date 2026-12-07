@@ -288,6 +288,56 @@ const deleteStaff = async (id: string) => {
   return { message: "Staff member removed from roster." };
 };
 
+/**
+ * Throws 409 Conflict if any of the given workers are already assigned
+ * to another non-cancelled event on the same calendar date.
+ */
+async function assertWorkersAvailableForDate(
+  eventId: string,
+  eventDate: Date | null | undefined,
+  eventStatus: string | undefined,
+  staffMemberIds: string[]
+) {
+  if (!eventDate || eventStatus === "CANCELLED" || staffMemberIds.length === 0) {
+    return;
+  }
+
+  const dateKey = formatDateKey(eventDate);
+  if (!dateKey) return;
+
+  const dayStart = new Date(`${dateKey}T00:00:00.000Z`);
+  const dayEnd = new Date(`${dateKey}T23:59:59.999Z`);
+
+  const conflicts = await prisma.eventStaffAssignment.findMany({
+    where: {
+      staffMemberId: { in: staffMemberIds },
+      eventId: { not: eventId },
+      event: {
+        status: { not: "CANCELLED" },
+        eventDate: {
+          gte: dayStart,
+          lte: dayEnd,
+        },
+      },
+    },
+    include: {
+      staffMember: { select: { name: true } },
+      event: { select: { title: true } },
+    },
+  });
+
+  if (conflicts.length > 0) {
+    const details = conflicts
+      .map((c) => `${c.staffMember.name} (already booked on "${c.event.title}")`)
+      .join(", ");
+    const err = new Error(
+      `Same-date worker conflict on ${dateKey}: ${details}. A worker cannot be booked on two events on the same date.`
+    ) as Error & { statusCode?: number };
+    err.statusCode = 409;
+    throw err;
+  }
+}
+
 const assignStaffToEvent = async (payload: {
   eventId: string;
   staffMemberId: string;
@@ -308,6 +358,10 @@ const assignStaffToEvent = async (payload: {
 
   if (!event) throw new Error("Event not found!");
   if (!staff) throw new Error("Staff member not found!");
+
+  await assertWorkersAvailableForDate(event.id, event.eventDate, event.status, [
+    payload.staffMemberId,
+  ]);
 
   const calc = computeAssignmentFinancials(payload);
 
@@ -354,28 +408,80 @@ const assignStaffToEvent = async (payload: {
     },
   });
 
-  // Check if this worker is also assigned to another active event on the same calendar date
-  let dateConflictWarning: string | null = null;
-  if (event.eventDate) {
-    const otherOnDate = await prisma.eventStaffAssignment.findMany({
-      where: {
-        staffMemberId: payload.staffMemberId,
-        eventId: { not: payload.eventId },
-        event: {
-          eventDate: event.eventDate,
-          status: { not: "CANCELLED" },
-        },
-      },
-      include: { event: { select: { title: true } } },
-    });
-    if (otherOnDate.length > 0) {
-      dateConflictWarning = `${staff.name} is also assigned on this same date to: ${otherOnDate
-        .map((o) => o.event.title)
-        .join(", ")}`;
-    }
+  return { assignment, dateConflictWarning: null };
+};
+
+const syncEventCrewTags = async (
+  eventId: string,
+  payload: { staffMemberIds: string[] }
+) => {
+  const uniqueIds = Array.from(
+    new Set((payload.staffMemberIds || []).filter(Boolean))
+  );
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    include: { staffAssignments: true },
+  });
+  if (!event) throw new Error("Event not found!");
+
+  await assertWorkersAvailableForDate(
+    event.id,
+    event.eventDate,
+    event.status,
+    uniqueIds
+  );
+
+  const staffMembers = uniqueIds.length
+    ? await prisma.staffMember.findMany({
+        where: { id: { in: uniqueIds } },
+      })
+    : [];
+
+  if (staffMembers.length !== uniqueIds.length) {
+    throw new Error("One or more selected workers were not found.");
   }
 
-  return { assignment, dateConflictWarning };
+  const existingIds = new Set(
+    event.staffAssignments.map((a) => a.staffMemberId)
+  );
+  const staffMap = new Map(staffMembers.map((m) => [m.id, m]));
+
+  await prisma.$transaction(async (tx) => {
+    await tx.eventStaffAssignment.deleteMany({
+      where: {
+        eventId,
+        ...(uniqueIds.length > 0
+          ? { staffMemberId: { notIn: uniqueIds } }
+          : {}),
+      },
+    });
+
+    for (const staffId of uniqueIds) {
+      if (existingIds.has(staffId)) continue;
+      const member = staffMap.get(staffId)!;
+      const wage = Number(member.defaultDailyRate || 0);
+      await tx.eventStaffAssignment.create({
+        data: {
+          eventId,
+          staffMemberId: staffId,
+          position: member.roleTitle || member.department || "Crew Member",
+          baseWage: toDecimal(wage),
+          bonusAmount: toDecimal(0),
+          allowanceAmount: toDecimal(0),
+          totalPayable: toDecimal(wage),
+          paidAmount: toDecimal(0),
+          paymentStatus: "UNPAID",
+        },
+      });
+    }
+  });
+
+  return prisma.eventStaffAssignment.findMany({
+    where: { eventId },
+    include: { staffMember: true },
+    orderBy: { createdAt: "asc" },
+  });
 };
 
 const updateStaffAssignment = async (
@@ -722,6 +828,7 @@ export const OperationsService = {
   updateStaff,
   deleteStaff,
   assignStaffToEvent,
+  syncEventCrewTags,
   updateStaffAssignment,
   deleteStaffAssignment,
   createEventExpense,

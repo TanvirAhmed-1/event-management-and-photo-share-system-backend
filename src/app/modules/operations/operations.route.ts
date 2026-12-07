@@ -15,7 +15,8 @@ router.post("/staff", auth("SUPER_ADMIN", "ADMIN"), OperationsController.createS
 router.patch("/staff/:id", auth("SUPER_ADMIN", "ADMIN"), OperationsController.updateStaff);
 router.delete("/staff/:id", auth("SUPER_ADMIN", "ADMIN"), OperationsController.deleteStaff);
 
-// Event Worker Assignments, Positions, Benefits & Payroll
+// Event Worker Assignments, Tagging, Positions, Benefits & Payroll
+router.put("/events/:eventId/crew", auth("SUPER_ADMIN", "ADMIN"), OperationsController.syncEventCrewTags);
 router.post("/assignments", auth("SUPER_ADMIN", "ADMIN"), OperationsController.assignStaffToEvent);
 router.patch("/assignments/:id", auth("SUPER_ADMIN", "ADMIN"), OperationsController.updateStaffAssignment);
 router.delete("/assignments/:id", auth("SUPER_ADMIN", "ADMIN"), OperationsController.deleteStaffAssignment);

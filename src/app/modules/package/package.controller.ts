@@ -4,7 +4,8 @@ import { PackageService } from "./package.service";
 import httpStatus from "http-status";
 
 const getAllPackages = catchAsync(async (req: Request, res: Response) => {
-  const result = await PackageService.getAllPackages();
+  const includeInactive = req.query.includeInactive === "true";
+  const result = await PackageService.getAllPackages(includeInactive);
 
   res.status(httpStatus.OK).json({
     success: true,

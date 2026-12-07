@@ -85,6 +85,19 @@ const assignStaffToEvent = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const syncEventCrewTags = catchAsync(async (req: Request, res: Response) => {
+  const result = await OperationsService.syncEventCrewTags(
+    req.params.eventId,
+    req.body
+  );
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Event crew tags updated successfully!",
+    data: result,
+  });
+});
+
 const updateStaffAssignment = catchAsync(async (req: Request, res: Response) => {
   const result = await OperationsService.updateStaffAssignment(req.params.id, req.body);
   res.status(httpStatus.OK).json({
@@ -154,6 +167,7 @@ export const OperationsController = {
   updateStaff,
   deleteStaff,
   assignStaffToEvent,
+  syncEventCrewTags,
   updateStaffAssignment,
   deleteStaffAssignment,
   createEventExpense,
