@@ -34,6 +34,7 @@ export interface ICreateService {
   aiPhotoShareMode?: AiPhotoShareMode;
   aiAddonPrice?: number | string;
   defaultStoragePlanId?: string;
+  dailyStock?: number;
 }
 
 export interface IUpdateService {
@@ -55,6 +56,7 @@ export interface IUpdateService {
   aiPhotoShareMode?: AiPhotoShareMode;
   aiAddonPrice?: number | string;
   defaultStoragePlanId?: string;
+  dailyStock?: number;
   isActive?: boolean;
 }
 

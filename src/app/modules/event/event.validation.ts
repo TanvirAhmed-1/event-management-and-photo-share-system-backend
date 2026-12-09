@@ -116,6 +116,10 @@ const customCreateEventSchema = z.object({
   additionalRequirements: z.string().optional(),
 });
 
+const cancelEventSchema = z.object({
+  reason: z.string().min(3, "Cancellation reason must be at least 3 characters.").max(500),
+});
+
 export const EventValidation = {
   createEventSchema,
   updateEventDetailsSchema,
@@ -124,4 +128,5 @@ export const EventValidation = {
   updateGuestCountSchema,
   confirmEventSchema,
   customCreateEventSchema,
+  cancelEventSchema,
 };

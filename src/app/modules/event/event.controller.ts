@@ -241,6 +241,30 @@ const customCreateEvent = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const cancelEvent = catchAsync(async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user;
+  if (!user?.id) {
+    throw new Error("Unauthorized Access");
+  }
+
+  const isAdmin = user.role === "ADMIN" || user.role === "SUPER_ADMIN";
+  const result = await EventService.cancelEvent(
+    user.id,
+    req.params.id,
+    req.body.reason,
+    isAdmin
+  );
+
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: result.refundEligible
+      ? "Event cancelled and date stock released. Admin has been notified for refund processing."
+      : "Event cancelled and reserved service stock released immediately!",
+    data: result,
+  });
+});
+
 export const EventController = {
   createEvent,
   getAllEvents,
@@ -252,6 +276,7 @@ export const EventController = {
   confirmEvent,
   updateGuestCount,
   deleteEvent,
+  cancelEvent,
   toggleEventActiveAdmin,
   getDateAvailabilitySummary,
   updateEventStatusAdmin,

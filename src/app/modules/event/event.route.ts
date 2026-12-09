@@ -62,7 +62,13 @@ router.patch(
   EventController.updateGuestCount
 );
 
-// 3. Deletion & Admin Controls
+// 3. Cancellation, Deletion & Admin Controls
+router.post(
+  "/:id/cancel",
+  auth(),
+  validateData(EventValidation.cancelEventSchema),
+  EventController.cancelEvent
+);
 router.delete("/:id", auth(), EventController.deleteEvent);
 router.patch("/admin/events/:id/toggle-active", auth(), EventController.toggleEventActiveAdmin);
 router.patch("/admin/events/:id/status", auth("SUPER_ADMIN", "ADMIN"), EventController.updateEventStatusAdmin);

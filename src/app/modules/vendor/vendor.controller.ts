@@ -6,9 +6,10 @@ import { VendorService } from "./vendor.service";
 const checkAvailability = catchAsync(async (req: Request, res: Response) => {
   const date = req.query.date as string;
   const serviceIdsParam = req.query.serviceIds as string | undefined;
+  const excludeEventId = req.query.excludeEventId as string | undefined;
   const serviceIds = serviceIdsParam ? serviceIdsParam.split(",").filter(Boolean) : undefined;
 
-  const result = await VendorService.checkAvailability(date, serviceIds);
+  const result = await VendorService.checkAvailability(date, serviceIds, excludeEventId);
 
   res.status(httpStatus.OK).json({
     success: true,

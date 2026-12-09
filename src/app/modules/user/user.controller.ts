@@ -117,6 +117,37 @@ const selectPackageAdmin = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const createAdminAccount = catchAsync(async (req: Request, res: Response) => {
+  const actor = (req as AuthenticatedRequest).user!;
+  const result = await UserService.createAdminAccount(actor.id, actor.role, req.body);
+
+  res.status(httpStatus.CREATED).json({
+    success: true,
+    statusCode: httpStatus.CREATED,
+    message: `Admin account "${result.name}" (${result.role}) created successfully!`,
+    data: result,
+  });
+});
+
+const updateUserRoleAdmin = catchAsync(async (req: Request, res: Response) => {
+  const actor = (req as AuthenticatedRequest).user!;
+  const { id } = req.params;
+  const { role } = req.body;
+  const result = await UserService.updateUserRoleAdmin(
+    actor.id,
+    actor.role,
+    id,
+    role
+  );
+
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: `Updated ${result.name}'s role to ${result.role}!`,
+    data: result,
+  });
+});
+
 export const UserController = {
   getUserDashboard,
   selectPackage,
@@ -124,4 +155,6 @@ export const UserController = {
   getAllUsersAdmin,
   toggleUserActiveAdmin,
   selectPackageAdmin,
+  createAdminAccount,
+  updateUserRoleAdmin,
 };

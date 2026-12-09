@@ -13,6 +13,9 @@ import {
 import { PricingService } from "../pricing/pricing.service";
 import { toDecimal, roundMoney } from "../../utils/money";
 import { SettingsService } from "../settings/settings.service";
+import { ServiceStockService } from "../serviceCatalog/serviceStock.service";
+import { computeEventMilestoneSchedule } from "../payment/payment.constants";
+import { logAudit } from "../../utils/audit";
 
 // ==========================================
 // 1. Create and List Events
@@ -148,15 +151,18 @@ const createEvent = async (userId: string, payload: ICreateEventRequest) => {
       : null;
 
   const result = await prisma.$transaction(async (tx) => {
+    if (mergedServices.length > 0) {
+      await ServiceStockService.assertAndReserveServiceStockTx(tx, {
+        eventDate: payload.eventDate || null,
+        requestedServices: mergedServices,
+      });
+    }
+
     const year = new Date().getFullYear();
     const count = await tx.event.count();
     const eventNo = `EVT-${year}-${String(count + 1).padStart(6, "0")}`;
 
-    const initialStatus = shouldCalculateAndBook
-      ? dateConflictWarning
-        ? "BOOKING_IN_PROGRESS"
-        : "CONFIRMED"
-      : "DRAFT";
+    const initialStatus = shouldCalculateAndBook ? "BOOKING_IN_PROGRESS" : "DRAFT";
 
     const createdEvent = await tx.event.create({
       data: {
@@ -168,7 +174,7 @@ const createEvent = async (userId: string, payload: ICreateEventRequest) => {
         bookingMode,
         eventPackageId: payload.eventPackageId || null,
         status: initialStatus,
-        confirmedAt: initialStatus === "CONFIRMED" ? new Date() : null,
+        confirmedAt: null,
         eventDate: payload.eventDate ? new Date(payload.eventDate) : null,
         eventTime: payload.eventTime || null,
         venue: payload.venue || null,
@@ -255,27 +261,7 @@ const createEvent = async (userId: string, payload: ICreateEventRequest) => {
           currentSnapshotId: snapshot.id,
         },
       });
-
-      // Provision AI Photo Share entitlement if included
-      const hasAiEntitlement =
-        Boolean(selectedPackage?.includesAiPhotoShare) ||
-        breakdown.services.items.some((s) => s.hasAiAddon);
-
-      if (hasAiEntitlement) {
-        const expiresAt = new Date();
-        expiresAt.setDate(expiresAt.getDate() + 90);
-        await tx.aiPhotoShareEntitlement.create({
-          data: {
-            eventId: createdEvent.id,
-            ownerId: userId,
-            storageLimitMB: selectedPackage?.aiStorageLimitMB || 5000,
-            usedStorageMB: 0,
-            isActive: true,
-            expiresAt,
-            source: bookingMode === "PACKAGE" ? "PACKAGE_INCLUDED" : "CUSTOM_ADDON",
-          },
-        });
-      }
+      // AI Photo Finder Cloud Entitlement auto-activates upon 30% Booking Advance in PaymentService
     }
 
     return tx.event.findUnique({
@@ -382,6 +368,10 @@ const getEventById = async (userId: string, eventId: string, isSuperAdmin = fals
         },
       },
       budget: true,
+      entitlement: true,
+      payments: {
+        orderBy: { createdAt: "desc" },
+      },
       priceSnapshots: {
         orderBy: { version: "desc" },
         take: 1,
@@ -538,6 +528,20 @@ const updateEventDetails = async (
       : null;
 
   const result = await prisma.$transaction(async (tx) => {
+    const resultingEventDate = payload.eventDate ? new Date(payload.eventDate) : event.eventDate;
+    const resultingStatus = payload.status ?? event.status;
+    if (
+      resultingStatus !== "CANCELLED" &&
+      resultingStatus !== "ARCHIVED" &&
+      mergedServices.length > 0
+    ) {
+      await ServiceStockService.assertAndReserveServiceStockTx(tx, {
+        eventDate: resultingEventDate || null,
+        requestedServices: mergedServices,
+        excludeEventId: eventId,
+      });
+    }
+
     await tx.event.update({
       where: { id: eventId },
       data: {
@@ -690,6 +694,18 @@ const selectServices = async (userId: string, eventId: string, payload: ISelectS
   });
 
   const result = await prisma.$transaction(async (tx) => {
+    if (
+      event.status !== "CANCELLED" &&
+      event.status !== "ARCHIVED" &&
+      payload.services.length > 0
+    ) {
+      await ServiceStockService.assertAndReserveServiceStockTx(tx, {
+        eventDate: event.eventDate || null,
+        requestedServices: payload.services,
+        excludeEventId: eventId,
+      });
+    }
+
     // Delete old selections
     await tx.eventServiceSelection.deleteMany({ where: { eventId } });
 
@@ -876,6 +892,14 @@ const confirmEvent = async (userId: string, eventId: string, payload: IConfirmEv
 
   // 3. Perform confirmation transaction
   const result = await prisma.$transaction(async (tx) => {
+    if (event.serviceSelections.length > 0) {
+      await ServiceStockService.assertAndReserveServiceStockTx(tx, {
+        eventDate: event.eventDate || null,
+        requestedServices: event.serviceSelections,
+        excludeEventId: eventId,
+      });
+    }
+
     // Generate event number if not set
     let eventNo = event.eventNo;
     if (!eventNo) {
@@ -1235,7 +1259,10 @@ const updateEventStatusAdmin = async (
   status: "CONFIRMED" | "CANCELLED" | "PLANNING" | "DRAFT",
   allowMultipleOverride = false
 ) => {
-  const event = await prisma.event.findUnique({ where: { id: eventId } });
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    include: { serviceSelections: true },
+  });
   if (!event) {
     throw new AppError(httpStatus.NOT_FOUND, "Event not found!");
   }
@@ -1263,10 +1290,20 @@ const updateEventStatusAdmin = async (
     }
   }
 
-  const updated = await prisma.event.update({
-    where: { id: eventId },
-    data: { status },
-    include: { eventType: true, user: { select: { name: true, email: true, phone: true } } },
+  const updated = await prisma.$transaction(async (tx) => {
+    if (status === "CONFIRMED" && event.eventDate && event.serviceSelections.length > 0) {
+      await ServiceStockService.assertAndReserveServiceStockTx(tx, {
+        eventDate: event.eventDate,
+        requestedServices: event.serviceSelections,
+        excludeEventId: eventId,
+      });
+    }
+
+    return tx.event.update({
+      where: { id: eventId },
+      data: { status },
+      include: { eventType: true, user: { select: { name: true, email: true, phone: true } } },
+    });
   });
 
   return updated;
@@ -1290,37 +1327,9 @@ const customCreateEvent = async (userId: string, payload: any) => {
     throw new AppError(httpStatus.BAD_REQUEST, "Invalid event date format!");
   }
 
-  const dayStart = new Date(targetDate);
-  dayStart.setUTCHours(0, 0, 0, 0);
-  const dayEnd = new Date(targetDate);
-  dayEnd.setUTCHours(23, 59, 59, 999);
-
   const requestedServiceIds = (payload.services || []).map((s: any) => s.serviceId);
 
-  // 1. Date Availability Check
-  if (requestedServiceIds.length > 0) {
-    const conflicts = await prisma.eventServiceSelection.findMany({
-      where: {
-        serviceId: { in: requestedServiceIds },
-        event: {
-          eventDate: { gte: dayStart, lte: dayEnd },
-          status: { in: ["CONFIRMED", "IN_PROGRESS", "BOOKING_IN_PROGRESS"] },
-          isActive: true,
-        },
-      },
-      include: { service: true },
-    });
-
-    if (conflicts.length > 0) {
-      const conflictNames = conflicts.map((c) => c.service.name).join(", ");
-      throw new AppError(
-        httpStatus.CONFLICT,
-        `Date conflict: ${conflictNames} already booked on ${targetDate.toISOString().slice(0, 10)}. Please choose another date or service.`
-      );
-    }
-  }
-
-  // 2. Fetch Services & Food Items securely from DB
+  // 1. Fetch Services & Food Items securely from DB (actual stock verification runs inside transaction with row lock)
   const dbServices = requestedServiceIds.length
     ? await prisma.service.findMany({
         where: { id: { in: requestedServiceIds }, isActive: true, deletedAt: null },
@@ -1389,13 +1398,21 @@ const customCreateEvent = async (userId: string, payload: any) => {
   const subtotal = servicesTotal + foodTotal;
   const tax = Math.round(subtotal * 0.05 * 100) / 100; // 5% VAT
   const grandTotal = subtotal + tax;
-  const advancePaid = payload.payAdvance ? Math.round(grandTotal * 0.2 * 100) / 100 : 0;
+  const advanceRequired = Math.round(grandTotal * 0.3 * 100) / 100; // 30% Booking Advance
+  const requiresPayment = payload.payAdvance !== false && payload.paymentMethod !== "CASH";
 
   const eventNo = `EVT-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const fullVenue = [payload.venue, payload.area, payload.city].filter(Boolean).join(", ");
   const eventTitle = payload.title?.trim() || `${eventType.name} — ${payload.city}`;
 
   const created = await prisma.$transaction(async (tx) => {
+    if (serviceLines.length > 0) {
+      await ServiceStockService.assertAndReserveServiceStockTx(tx, {
+        eventDate: targetDate,
+        requestedServices: serviceLines as any,
+      });
+    }
+
     const ev = await tx.event.create({
       data: {
         title: eventTitle,
@@ -1403,14 +1420,14 @@ const customCreateEvent = async (userId: string, payload: any) => {
         userId,
         eventTypeId: eventType.id,
         eventNo,
-        status: "CONFIRMED",
+        status: "BOOKING_IN_PROGRESS",
         wizardStep: 4,
         eventDate: targetDate,
         eventTime: payload.eventTime || "Evening (6:00 PM - 11:00 PM)",
         venue: fullVenue,
         guestCount,
         additionalRequirements: payload.additionalRequirements || null,
-        confirmedAt: new Date(),
+        confirmedAt: null,
         customFieldValues: {
           city: payload.city,
           area: payload.area || "",
@@ -1430,7 +1447,7 @@ const customCreateEvent = async (userId: string, payload: any) => {
             subtotal,
             tax,
             grandTotal,
-            paid: advancePaid,
+            paid: 0,
           },
         },
       },
@@ -1445,11 +1462,17 @@ const customCreateEvent = async (userId: string, payload: any) => {
     return ev;
   });
 
+  const milestoneSchedule = computeEventMilestoneSchedule(grandTotal, 0, created.eventDate);
+
   return {
     bookingId: created.eventNo,
+    requiresPayment,
+    advanceAmount: advanceRequired,
+    milestoneSchedule,
     event: created,
     invoice: {
       bookingId: created.eventNo,
+      eventId: created.id,
       eventTitle: created.title,
       eventDate: created.eventDate,
       eventTime: created.eventTime,
@@ -1460,11 +1483,108 @@ const customCreateEvent = async (userId: string, payload: any) => {
       subtotal,
       vat: tax,
       grandTotal,
-      advancePaid,
-      dueAmount: grandTotal - advancePaid,
+      advanceRequired,
+      advancePaid: 0,
+      dueAmount: grandTotal,
       paymentMethod: payload.paymentMethod || "BKASH",
       status: created.status,
     },
+  };
+};
+
+const cancelEvent = async (
+  userId: string,
+  eventId: string,
+  reason: string,
+  isAdmin = false
+) => {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    include: {
+      budget: true,
+      entitlement: true,
+    },
+  });
+
+  if (!event) {
+    throw new AppError(httpStatus.NOT_FOUND, "Event not found!");
+  }
+
+  if (!isAdmin && event.userId !== userId) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "Unauthorized Access! You can only cancel your own event."
+    );
+  }
+
+  if (event.status === "CANCELLED") {
+    throw new AppError(httpStatus.BAD_REQUEST, "Event is already cancelled.");
+  }
+
+  if (event.status === "COMPLETED") {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "Completed events cannot be cancelled."
+    );
+  }
+
+  const paidAmount = Number(event.budget?.paid || 0);
+  const existingCustomFields =
+    event.customFieldValues &&
+    typeof event.customFieldValues === "object" &&
+    !Array.isArray(event.customFieldValues)
+      ? (event.customFieldValues as Record<string, any>)
+      : {};
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const ev = await tx.event.update({
+      where: { id: eventId },
+      data: {
+        status: "CANCELLED",
+        customFieldValues: {
+          ...existingCustomFields,
+          cancellationReason: reason,
+          cancelledAt: new Date().toISOString(),
+          cancelledBy: userId,
+        },
+      },
+      include: {
+        eventType: true,
+        eventPackage: true,
+        budget: true,
+      },
+    });
+
+    // Immediately release all reserved service stock slots for this date
+    await tx.eventServiceSelection.updateMany({
+      where: { eventId },
+      data: { status: "CANCELLED" },
+    });
+
+    // Deactivate AI Photo Finder Cloud access if provisioned
+    if (event.entitlement) {
+      await tx.aiPhotoShareEntitlement.update({
+        where: { eventId },
+        data: { isActive: false },
+      });
+    }
+
+    return ev;
+  });
+
+  await logAudit({
+    actorId: userId,
+    action: "EVENT_CANCELLED",
+    entity: "Event",
+    entityId: eventId,
+    before: { status: event.status, paidAmount },
+    after: { status: "CANCELLED", reason, releasedStock: true },
+  });
+
+  return {
+    event: updated,
+    paidAmount,
+    refundEligible: paidAmount > 0,
   };
 };
 
@@ -1479,6 +1599,7 @@ export const EventService = {
   confirmEvent,
   updateGuestCount,
   deleteEvent,
+  cancelEvent,
   toggleEventActiveAdmin,
   getDateAvailabilitySummary,
   updateEventStatusAdmin,

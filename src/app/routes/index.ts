@@ -16,6 +16,7 @@ import { UploadRoutes } from "../modules/upload/upload.route";
 import { EventPackageRoutes } from "../modules/eventPackage/eventPackage.route";
 import { VendorRoutes } from "../modules/vendor/vendor.route";
 import { OperationsRoutes } from "../modules/operations/operations.route";
+import { PaymentRoutes } from "../modules/payment/payment.route";
 
 const router = Router();
 
@@ -87,6 +88,10 @@ const moduleRoutes = [
   {
     path: "/operations",
     route: OperationsRoutes,
+  },
+  {
+    path: "/payments",
+    route: PaymentRoutes,
   },
 ];
 

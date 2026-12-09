@@ -46,6 +46,7 @@ const createServiceSchema = z.object({
   aiPhotoShareMode: aiPhotoShareModeEnum.optional().default("NONE"),
   aiAddonPrice: z.number().nonnegative().optional().nullable(),
   defaultStoragePlanId: z.string().optional().nullable(),
+  dailyStock: z.number().int().min(0).max(100).optional().default(3),
 });
 
 const updateServiceSchema = z.object({
@@ -67,6 +68,7 @@ const updateServiceSchema = z.object({
   aiPhotoShareMode: aiPhotoShareModeEnum.optional(),
   aiAddonPrice: z.number().nonnegative().optional().nullable(),
   defaultStoragePlanId: z.string().optional().nullable(),
+  dailyStock: z.number().int().min(0).max(100).optional(),
   isActive: z.boolean().optional(),
 });
 
@@ -107,6 +109,16 @@ const updatePackageSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+const updateDefaultStockSchema = z.object({
+  dailyStock: z.number().int().min(0, "Stock cannot be negative").max(100, "Max 100 slots per day"),
+});
+
+const upsertDateStockOverrideSchema = z.object({
+  date: z.string({ required_error: "Date (YYYY-MM-DD) is required" }).min(8),
+  stockLimit: z.number().int().min(0, "Stock cannot be negative").max(100, "Max 100 slots per day"),
+  note: z.string().max(200).optional().nullable(),
+});
+
 export const ServiceCatalogValidation = {
   createCategorySchema,
   updateCategorySchema,
@@ -115,5 +127,7 @@ export const ServiceCatalogValidation = {
   assignServiceSchema,
   createPackageSchema,
   updatePackageSchema,
+  updateDefaultStockSchema,
+  upsertDateStockOverrideSchema,
 };
 

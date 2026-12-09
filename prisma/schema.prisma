@@ -10,6 +10,7 @@ datasource db {
 enum Role {
   USER
   VENDOR
+  ADMIN
   SUPER_ADMIN
 }
 
@@ -332,6 +333,7 @@ model Service {
   aiPhotoShareMode     AiPhotoShareMode @default(NONE)
   aiAddonPrice         Decimal?         @db.Decimal(14, 2)
   defaultStoragePlanId String?
+  dailyStock           Int              @default(3)
 
   isActive  Boolean   @default(true)
   deletedAt DateTime?
@@ -340,6 +342,7 @@ model Service {
   packages   ServicePackage[]
   selections EventServiceSelection[]
   bookings   Booking[]
+  dateStocks ServiceDateStock[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -668,6 +671,14 @@ enum PaymentMethod {
   CASH
 }
 
+enum PaymentMilestone {
+  ADVANCE
+  PRE_EVENT
+  FINAL_SETTLEMENT
+  FULL_PAYMENT
+  CUSTOM
+}
+
 enum PayoutStatus {
   REQUESTED
   APPROVED
@@ -830,13 +841,18 @@ model Payment {
   customerId String
   customer   User     @relation(fields: [customerId], references: [id], onDelete: Restrict)
 
-  amount         Decimal       @db.Decimal(14, 2)
-  currency       String        @default("BDT")
-  method         PaymentMethod @default(SSLCOMMERZ)
+  amount         Decimal          @db.Decimal(14, 2)
+  currency       String           @default("BDT")
+  method         PaymentMethod    @default(SSLCOMMERZ)
+  milestone      PaymentMilestone @default(ADVANCE)
   gateway        String?
-  gatewayTxnId   String?       @unique
-  status         PaymentStatus @default(PENDING)
-  idempotencyKey String?       @unique
+  gatewayTxnId   String?          @unique
+  bkashPaymentId String?          @unique
+  invoiceNo      String?          @unique
+  payerAccount   String?
+  notes          String?
+  status         PaymentStatus    @default(PENDING)
+  idempotencyKey String?          @unique
   rawPayload     Json?
   paidAt         DateTime?
 
@@ -1048,4 +1064,67 @@ model EventDateBlock {
 
   @@index([date])
   @@map("event_date_blocks")
+}
+
+model ServiceDateStock {
+  id         String   @id @default(uuid())
+  serviceId  String
+  service    Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  date       DateTime @db.Date
+  stockLimit Int
+  note       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([serviceId, date])
+  @@index([date])
+  @@index([serviceId])
+  @@map("service_date_stocks")
+}
+
+model CompanyInfo {
+  id String @id @default("default")
+
+  // Brand Identity
+  companyName String  @default("Eventora")
+  legalName   String  @default("Eventora Events & AI Photo Tech Ltd.")
+  tagline     String  @default("Plan. Book. Celebrate.")
+  description String  @default("Bangladesh's #1 all-in-one event management marketplace and AI-powered guest photo delivery platform.")
+  logoUrl     String?
+  faviconUrl  String?
+  ogImageUrl  String?
+
+  // Contact & Legal
+  siteUrl        String  @default("https://eventora.com.bd")
+  email          String  @default("info@eventora.com.bd")
+  supportEmail   String  @default("support@eventora.com.bd")
+  phone          String  @default("+880 1700-000000")
+  whatsapp       String? @default("+880 1700-000000")
+  address        String  @default("House 14, Road 11, Banani, Dhaka 1213")
+  city           String  @default("Dhaka")
+  country        String  @default("Bangladesh")
+  officeHours    String  @default("Sat - Thu, 10:00 AM - 8:00 PM")
+  tradeLicenseNo String?
+  tinNumber      String?
+
+  // Social Channels
+  facebookUrl  String? @default("https://facebook.com")
+  instagramUrl String? @default("https://instagram.com")
+  youtubeUrl   String? @default("https://youtube.com")
+  linkedinUrl  String? @default("https://linkedin.com")
+
+  // Dynamic Search Engine Optimization (SEO)
+  seoTitle           String   @default("Eventora — #1 Event Management Platform & AI Photo Share in Bangladesh")
+  seoTitleTemplate   String   @default("%s | Eventora Bangladesh")
+  seoDescription     String   @default("Plan your perfect wedding, birthday, or corporate event with Eventora. Book curated packages, catering, lighting, and instant AI selfie photo delivery.")
+  seoKeywords        String[] @default(["Eventora", "event management Bangladesh", "wedding planner Dhaka", "AI photo finder", "wedding catering Bangladesh", "stage decoration Dhaka"])
+  canonicalUrl       String?  @default("https://eventora.com.bd")
+  googleVerification String?
+  googleAnalyticsId  String?
+  robotsIndex        Boolean  @default(true)
+
+  updatedAt DateTime @updatedAt
+
+  @@map("company_info")
 }

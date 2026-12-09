@@ -188,6 +188,7 @@ const createService = async (payload: ICreateService, adminId?: string) => {
       aiPhotoShareMode: payload.aiPhotoShareMode || "NONE",
       aiAddonPrice: payload.aiAddonPrice !== undefined && payload.aiAddonPrice !== null ? toDecimal(payload.aiAddonPrice) : null,
       defaultStoragePlanId: payload.defaultStoragePlanId || null,
+      dailyStock: payload.dailyStock ?? 3,
     },
     include: { category: true },
   });
@@ -316,6 +317,7 @@ const updateService = async (id: string, payload: IUpdateService, adminId?: stri
       aiPhotoShareMode: payload.aiPhotoShareMode ?? existing.aiPhotoShareMode,
       aiAddonPrice: payload.aiAddonPrice !== undefined ? (payload.aiAddonPrice === null ? null : toDecimal(payload.aiAddonPrice)) : existing.aiAddonPrice,
       defaultStoragePlanId: payload.defaultStoragePlanId !== undefined ? payload.defaultStoragePlanId : existing.defaultStoragePlanId,
+      dailyStock: payload.dailyStock !== undefined ? payload.dailyStock : existing.dailyStock,
       isActive: payload.isActive ?? existing.isActive,
     },
     include: { category: true },

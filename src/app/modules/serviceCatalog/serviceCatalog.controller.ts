@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import catchAsync from "../../utils/catchAsync";
 import httpStatus from "http-status";
 import { ServiceCatalogService } from "./serviceCatalog.service";
+import { ServiceStockService } from "./serviceStock.service";
 import { AuthenticatedRequest } from "../../middlewares/auth";
 
 // Category controllers
@@ -206,6 +207,67 @@ const deletePackage = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+// Stock management controllers
+const getStockOverview = catchAsync(async (req: Request, res: Response) => {
+  const { date, serviceId } = req.query;
+  const result = await ServiceStockService.getAdminStockOverview({
+    date: date ? String(date) : undefined,
+    serviceId: serviceId ? String(serviceId) : undefined,
+  });
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Service stock overview retrieved successfully!",
+    data: result,
+  });
+});
+
+const updateDefaultStock = catchAsync(async (req: Request, res: Response) => {
+  const adminId = (req as AuthenticatedRequest).user?.id;
+  const result = await ServiceStockService.updateDefaultDailyStock(
+    req.params.serviceId,
+    Number(req.body.dailyStock),
+    adminId
+  );
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: `Daily stock updated to ${result.dailyStock} slot(s) per date!`,
+    data: result,
+  });
+});
+
+const upsertDateStockOverride = catchAsync(async (req: Request, res: Response) => {
+  const adminId = (req as AuthenticatedRequest).user?.id;
+  const result = await ServiceStockService.upsertDateStockOverride(
+    req.params.serviceId,
+    req.body,
+    adminId
+  );
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Date-specific service stock saved successfully!",
+    data: result,
+  });
+});
+
+const deleteDateStockOverride = catchAsync(async (req: Request, res: Response) => {
+  const adminId = (req as AuthenticatedRequest).user?.id;
+  const dateStr = String(req.query.date || req.body?.date || "");
+  const result = await ServiceStockService.deleteDateStockOverride(
+    req.params.serviceId,
+    dateStr,
+    adminId
+  );
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: result.message,
+    data: null,
+  });
+});
+
 export const ServiceCatalogController = {
   createCategory,
   getAllCategories,
@@ -224,5 +286,9 @@ export const ServiceCatalogController = {
   createPackage,
   updatePackage,
   deletePackage,
+  getStockOverview,
+  updateDefaultStock,
+  upsertDateStockOverride,
+  deleteDateStockOverride,
 };
 

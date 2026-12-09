@@ -23,6 +23,16 @@ export default {
     api_secret: process.env.CLOUDINARY_SECRET || "",
   },
   ai_service_url: process.env.AI_SERVICE_URL || "http://127.0.0.1:8000",
+  bkash: {
+    mode: process.env.BKASH_MODE || "sandbox_simulator", // sandbox_live | sandbox_simulator
+    base_url: process.env.BKASH_BASE_URL || "https://tokenized.sandbox.bka.sh/v1.2.0-beta",
+    app_key: process.env.BKASH_APP_KEY || "",
+    app_secret: process.env.BKASH_APP_SECRET || "",
+    username: process.env.BKASH_USERNAME || "",
+    password: process.env.BKASH_PASSWORD || "",
+    callback_url:
+      process.env.BKASH_CALLBACK_URL || "http://localhost:5000/api/payments/bkash/callback",
+  },
   super_admin: {
     email: process.env.SUPER_ADMIN_EMAIL || "superadmin@weddingai.com",
     password: process.env.SUPER_ADMIN_PASSWORD || "superadmin12345",

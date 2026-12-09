@@ -52,6 +52,26 @@ router.patch(
 );
 router.delete("/packages/:id", auth("ADMIN", "SUPER_ADMIN"), ServiceCatalogController.deletePackage);
 
+// ================= Date-Based Service Stock =================
+router.get("/stock/overview", auth("ADMIN", "SUPER_ADMIN"), ServiceCatalogController.getStockOverview);
+router.patch(
+  "/stock/:serviceId/default",
+  auth("ADMIN", "SUPER_ADMIN"),
+  validateData(ServiceCatalogValidation.updateDefaultStockSchema),
+  ServiceCatalogController.updateDefaultStock
+);
+router.put(
+  "/stock/:serviceId/date-override",
+  auth("ADMIN", "SUPER_ADMIN"),
+  validateData(ServiceCatalogValidation.upsertDateStockOverrideSchema),
+  ServiceCatalogController.upsertDateStockOverride
+);
+router.delete(
+  "/stock/:serviceId/date-override",
+  auth("ADMIN", "SUPER_ADMIN"),
+  ServiceCatalogController.deleteDateStockOverride
+);
+
 // ================= Services =================
 router.get("/", ServiceCatalogController.getAllServices);
 router.get("/:id", ServiceCatalogController.getServiceById);
