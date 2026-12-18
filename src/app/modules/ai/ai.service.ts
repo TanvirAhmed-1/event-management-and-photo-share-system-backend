@@ -2,9 +2,15 @@ import prisma from "../../utils/prisma";
 import cloudinary from "../../utils/cloudinary";
 import axios from "axios";
 import config from "../../config";
+import httpStatus from "http-status";
+import AppError from "../../errors/AppError";
 import { IAiSearchCandidate } from "./ai.interface";
 
-const searchFace = async (eventId: string, selfieFile: Express.Multer.File) => {
+const searchFace = async (
+  eventId: string,
+  selfieFile: Express.Multer.File,
+  pin?: string
+) => {
   if (!selfieFile) {
     throw new Error("Selfie image is required!");
   }
@@ -28,7 +34,25 @@ const searchFace = async (eventId: string, selfieFile: Express.Multer.File) => {
     }
 
     if (!event.isActive) {
-      throw new Error("This wedding event has been deactivated by the organizer or super admin.");
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        "This wedding event has been deactivated by the organizer or super admin."
+      );
+    }
+
+    if (event.galleryPin && event.galleryPin.trim().length > 0) {
+      if (!pin) {
+        throw new AppError(
+          httpStatus.FORBIDDEN,
+          "PIN_REQUIRED: This private event gallery requires a PIN from the host."
+        );
+      }
+      if (pin.trim() !== event.galleryPin.trim()) {
+        throw new AppError(
+          httpStatus.FORBIDDEN,
+          "Invalid Gallery PIN. Please ask the event host for the correct PIN."
+        );
+      }
     }
 
     const isExpired = event.user.packageExpiredAt ? new Date() > event.user.packageExpiredAt : false;

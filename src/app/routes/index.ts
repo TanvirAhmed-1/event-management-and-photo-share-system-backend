@@ -17,6 +17,9 @@ import { EventPackageRoutes } from "../modules/eventPackage/eventPackage.route";
 import { VendorRoutes } from "../modules/vendor/vendor.route";
 import { OperationsRoutes } from "../modules/operations/operations.route";
 import { PaymentRoutes } from "../modules/payment/payment.route";
+import { CmsRoutes } from "../modules/cms/cms.route";
+import { NotificationRoutes } from "../modules/notification/notification.route";
+import { InquiryRoutes } from "../modules/inquiry/inquiry.route";
 
 const router = Router();
 
@@ -92,6 +95,18 @@ const moduleRoutes = [
   {
     path: "/payments",
     route: PaymentRoutes,
+  },
+  {
+    path: "/cms",
+    route: CmsRoutes,
+  },
+  {
+    path: "/notifications",
+    route: NotificationRoutes,
+  },
+  {
+    path: "/inquiries",
+    route: InquiryRoutes,
   },
 ];
 

@@ -1588,6 +1588,74 @@ const cancelEvent = async (
   };
 };
 
+const getPublicGalleries = async () => {
+  const events = await prisma.event.findMany({
+    where: {
+      isActive: true,
+      status: { not: "CANCELLED" },
+      OR: [
+        { entitlement: { isActive: true } },
+        { photos: { some: {} } },
+      ],
+    },
+    select: {
+      id: true,
+      title: true,
+      eventDate: true,
+      venue: true,
+      galleryPin: true,
+      _count: { select: { photos: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 24,
+  });
+
+  return events.map((ev) => ({
+    id: ev.id,
+    title: ev.title,
+    eventDate: ev.eventDate,
+    venue: ev.venue,
+    photoCount: ev._count.photos,
+    requiresPin: Boolean(ev.galleryPin && ev.galleryPin.trim().length > 0),
+  }));
+};
+
+const updateGalleryPin = async (
+  userId: string,
+  eventId: string,
+  pin: string | null,
+  isAdmin = false
+) => {
+  const event = await prisma.event.findUnique({ where: { id: eventId } });
+  if (!event) {
+    throw new AppError(httpStatus.NOT_FOUND, "Event not found!");
+  }
+  if (!isAdmin && event.userId !== userId) {
+    throw new AppError(httpStatus.FORBIDDEN, "You do not have permission to update this gallery PIN.");
+  }
+
+  const cleanPin = pin ? String(pin).trim() : null;
+  if (cleanPin && !/^\d{4,6}$/.test(cleanPin)) {
+    throw new AppError(httpStatus.BAD_REQUEST, "Gallery PIN must be 4 to 6 digits.");
+  }
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data: { galleryPin: cleanPin },
+    select: { id: true, title: true, galleryPin: true },
+  });
+
+  await logAudit({
+    actorId: userId,
+    action: cleanPin ? "GALLERY_PIN_SET" : "GALLERY_PIN_CLEARED",
+    entity: "Event",
+    entityId: eventId,
+    after: { requiresPin: Boolean(cleanPin) },
+  });
+
+  return updated;
+};
+
 export const EventService = {
   createEvent,
   getAllEvents,
@@ -1604,4 +1672,6 @@ export const EventService = {
   getDateAvailabilitySummary,
   updateEventStatusAdmin,
   customCreateEvent,
+  getPublicGalleries,
+  updateGalleryPin,
 };

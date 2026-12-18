@@ -4,7 +4,7 @@ import { AiService } from "./ai.service";
 import httpStatus from "http-status";
 
 const searchFace = catchAsync(async (req: Request, res: Response) => {
-  const { eventId } = req.body;
+  const { eventId, pin } = req.body;
   if (!eventId) {
     throw new Error("Event ID is required");
   }
@@ -14,7 +14,11 @@ const searchFace = catchAsync(async (req: Request, res: Response) => {
     throw new Error("Selfie file is required");
   }
 
-  const { photos, packageExpired, eventTitle } = await AiService.searchFace(eventId, file);
+  const { photos, packageExpired, eventTitle } = await AiService.searchFace(
+    eventId,
+    file,
+    pin ? String(pin).trim() : undefined
+  );
 
   res.status(httpStatus.OK).json({
     success: true,

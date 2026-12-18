@@ -47,11 +47,23 @@ const updateCompanyInfo = catchAsync(async (req: Request, res: Response) => {
 
 const getAuditLogsAdmin = catchAsync(async (req: Request, res: Response) => {
   const limit = Number(req.query.limit) || 30;
-  const data = await SettingsService.getAuditLogsAdmin(limit);
+  const entity = req.query.entity ? String(req.query.entity) : undefined;
+  const entityId = req.query.entityId ? String(req.query.entityId) : undefined;
+  const data = await SettingsService.getAuditLogsAdmin(limit, { entity, entityId });
   res.status(httpStatus.OK).json({
     success: true,
     statusCode: httpStatus.OK,
     message: "Admin audit logs retrieved successfully!",
+    data,
+  });
+});
+
+const getPublicStats = catchAsync(async (_req: Request, res: Response) => {
+  const data = await SettingsService.getPublicStats();
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Public platform statistics retrieved successfully!",
     data,
   });
 });
@@ -62,4 +74,5 @@ export const SettingsController = {
   getCompanyInfo,
   updateCompanyInfo,
   getAuditLogsAdmin,
+  getPublicStats,
 };

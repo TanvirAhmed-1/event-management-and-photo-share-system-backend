@@ -26,7 +26,8 @@ model User {
   phone    String @unique
   email    String @unique
   password String
-  role     Role   @default(USER)
+  role        Role     @default(USER)
+  permissions String[] @default([])
 
   packageId String?
   package   Package? @relation(fields: [packageId], references: [id])
@@ -39,8 +40,10 @@ model User {
   events       Event[]
   vendor       Vendor?
   bookings     Booking[]
-  entitlements AiPhotoShareEntitlement[]
-  blogs        BlogPost[]
+  entitlements        AiPhotoShareEntitlement[]
+  blogs               BlogPost[]
+  notifications       Notification[]
+  passwordResetTokens PasswordResetToken[]
 
   createdAt DateTime  @default(now())
   payments  Payment[]
@@ -110,6 +113,8 @@ model Event {
   customFieldValues      Json?
   repriceOnGuestChange   RepriceMode @default(KEEP_CONFIRMED_PRICES)
   confirmedAt            DateTime?
+  galleryPin             String?
+  holdExpiresAt          DateTime?
 
   serviceSelections EventServiceSelection[]
   foodSelections    EventFoodSelection[]
@@ -151,14 +156,19 @@ model Photo {
 }
 
 model Review {
-  id        String   @id @default(uuid())
-  name      String
-  rating    Int
-  comment   String
-  imageUrl  String?
-  createdAt DateTime @default(now())
+  id         String   @id @default(uuid())
+  name       String
+  roleLabel  String   @default("Verified Client")
+  rating     Int
+  comment    String
+  imageUrl   String?
+  showOnHome Boolean  @default(true)
+  userId     String?
+  eventId    String?
+  createdAt  DateTime @default(now())
 
   @@index([createdAt])
+  @@index([showOnHome])
   @@map("reviews")
 }
 
@@ -943,6 +953,8 @@ model PlatformSetting {
   allowSameDateRequests Boolean  @default(true)
   warnAdminOnSameDate   Boolean  @default(true)
   serviceCities         String[] @default(["Dhaka", "Chittagong", "Sylhet", "Rajshahi", "Cox's Bazar", "Khulna"])
+  cancellationPolicy    String   @default("Full refund if cancelled 14+ days before event. 50% refund of advance if cancelled 7-13 days prior. Non-refundable within 7 days of event date.")
+  draftHoldHours        Int      @default(48)
   updatedAt             DateTime @updatedAt
 
   @@map("platform_settings")
@@ -1091,9 +1103,10 @@ model CompanyInfo {
   legalName   String  @default("Eventora Events & AI Photo Tech Ltd.")
   tagline     String  @default("Plan. Book. Celebrate.")
   description String  @default("Bangladesh's #1 all-in-one event management marketplace and AI-powered guest photo delivery platform.")
-  logoUrl     String?
-  faviconUrl  String?
-  ogImageUrl  String?
+  logoUrl          String?
+  ogLogoUrl        String?
+  faviconUrl       String?
+  ogImageUrl       String?
 
   // Contact & Legal
   siteUrl        String  @default("https://eventora.com.bd")
@@ -1118,6 +1131,9 @@ model CompanyInfo {
   seoTitle           String   @default("Eventora — #1 Event Management Platform & AI Photo Share in Bangladesh")
   seoTitleTemplate   String   @default("%s | Eventora Bangladesh")
   seoDescription     String   @default("Plan your perfect wedding, birthday, or corporate event with Eventora. Book curated packages, catering, lighting, and instant AI selfie photo delivery.")
+  ogTitle            String?
+  ogDescription      String?
+  globalSeoContent   String?
   seoKeywords        String[] @default(["Eventora", "event management Bangladesh", "wedding planner Dhaka", "AI photo finder", "wedding catering Bangladesh", "stage decoration Dhaka"])
   canonicalUrl       String?  @default("https://eventora.com.bd")
   googleVerification String?
@@ -1127,4 +1143,118 @@ model CompanyInfo {
   updatedAt DateTime @updatedAt
 
   @@map("company_info")
+}
+
+// =====================================================================
+// Dynamic CMS Pages & Footer Navigation Manager
+// =====================================================================
+
+model DynamicPage {
+  id              String       @id @default(uuid())
+  title           String
+  slug            String       @unique
+  eyebrow         String?
+  subtitle        String?
+  content         String
+  coverImageUrl   String?
+  metaTitle       String?
+  metaDescription String?
+  isPublished     Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  footerLinks     FooterLink[]
+
+  @@index([isPublished])
+  @@map("dynamic_pages")
+}
+
+model FooterSection {
+  id        String       @id @default(uuid())
+  title     String
+  sortOrder Int          @default(0)
+  isActive  Boolean      @default(true)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  links     FooterLink[]
+
+  @@index([sortOrder])
+  @@map("footer_sections")
+}
+
+model FooterLink {
+  id        String         @id @default(uuid())
+  sectionId String
+  section   FooterSection  @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  label     String
+  pageId    String?
+  page      DynamicPage?   @relation(fields: [pageId], references: [id], onDelete: SetNull)
+  customUrl String?
+  sortOrder Int            @default(0)
+  isActive  Boolean        @default(true)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([sectionId, sortOrder])
+  @@map("footer_links")
+}
+
+// =====================================================================
+// Auth Password Reset, Notifications & Quote Inquiries (P0 / P1)
+// =====================================================================
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   @default("INFO")
+  title     String
+  body      String
+  link      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+enum InquiryStatus {
+  NEW
+  CONTACTED
+  CONVERTED
+  CLOSED
+}
+
+model Inquiry {
+  id          String        @id @default(uuid())
+  name        String
+  phone       String
+  email       String?
+  eventType   String?
+  eventDate   DateTime?     @db.Date
+  guestCount  Int?
+  budget      String?
+  message     String
+  packageName String?
+  status      InquiryStatus @default(NEW)
+  adminNotes  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@map("inquiries")
 }

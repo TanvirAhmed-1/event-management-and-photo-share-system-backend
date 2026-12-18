@@ -18,8 +18,19 @@ const changePasswordSchema = z.object({
   newPassword: z.string({ required_error: "New password is required" }).min(6, "New password must be at least 6 characters"),
 });
 
+const forgotPasswordSchema = z.object({
+  email: z.string({ required_error: "Email is required" }).email("Invalid email address"),
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string({ required_error: "Reset token is required" }).min(10),
+  newPassword: z.string({ required_error: "New password is required" }).min(6, "Password must be at least 6 characters"),
+});
+
 export const AuthValidation = {
   registerUserSchema,
   loginUserSchema,
   changePasswordSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
 };

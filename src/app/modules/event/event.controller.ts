@@ -265,6 +265,33 @@ const cancelEvent = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const getPublicGalleries = catchAsync(async (_req: Request, res: Response) => {
+  const data = await EventService.getPublicGalleries();
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Public event galleries retrieved successfully!",
+    data,
+  });
+});
+
+const updateGalleryPin = catchAsync(async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const isAdmin = user.role === "ADMIN" || user.role === "SUPER_ADMIN";
+  const data = await EventService.updateGalleryPin(
+    user.id,
+    req.params.id,
+    req.body.pin ?? null,
+    isAdmin
+  );
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: data.galleryPin ? "Gallery PIN enabled!" : "Gallery PIN removed!",
+    data,
+  });
+});
+
 export const EventController = {
   createEvent,
   getAllEvents,
@@ -281,4 +308,6 @@ export const EventController = {
   getDateAvailabilitySummary,
   updateEventStatusAdmin,
   customCreateEvent,
+  getPublicGalleries,
+  updateGalleryPin,
 };

@@ -4,18 +4,29 @@ import { ReviewService } from "./review.service";
 import httpStatus from "http-status";
 
 const createReview = catchAsync(async (req: Request, res: Response) => {
-  const { name, rating, comment } = req.body;
-  const file = req.file; // Optional avatar uploaded to Cloudinary
+  const { name, roleLabel, rating, comment, eventId, showOnHome } = req.body;
+  const file = req.file;
 
   if (!name || !rating || !comment) {
     throw new Error("Name, rating, and comment are required fields.");
   }
 
+  const user = (req as any).user;
+  const isAdmin = user?.role === "SUPER_ADMIN" || user?.role === "ADMIN";
+  const parsedShowOnHome =
+    isAdmin && showOnHome !== undefined
+      ? showOnHome === true || showOnHome === "true"
+      : isAdmin;
+
   const reviewData = {
-    name,
+    name: String(name).trim(),
+    roleLabel: roleLabel ? String(roleLabel).trim() : "Verified Client",
     rating: Number(rating),
-    comment,
-    imageUrl: file ? file.path : undefined, // Cloudinary URL if uploaded
+    comment: String(comment).trim(),
+    imageUrl: file ? file.path : undefined,
+    showOnHome: parsedShowOnHome,
+    userId: user?.id,
+    eventId: eventId ? String(eventId) : undefined,
   };
 
   const newReview = await ReviewService.createReview(reviewData);
@@ -23,13 +34,15 @@ const createReview = catchAsync(async (req: Request, res: Response) => {
   res.status(httpStatus.CREATED).json({
     success: true,
     statusCode: httpStatus.CREATED,
-    message: "Review submitted successfully! Thank you for your feedback.",
+    message: isAdmin
+      ? "Testimonial created successfully!"
+      : "Review submitted! It will appear on the website once approved by Admin.",
     data: newReview,
   });
 });
 
-const getAllReviews = catchAsync(async (req: Request, res: Response) => {
-  const reviews = await ReviewService.getAllReviews();
+const getPublicReviews = catchAsync(async (_req: Request, res: Response) => {
+  const reviews = await ReviewService.getPublicReviews();
 
   res.status(httpStatus.OK).json({
     success: true,
@@ -39,7 +52,53 @@ const getAllReviews = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const getAdminReviews = catchAsync(async (_req: Request, res: Response) => {
+  const reviews = await ReviewService.getAdminReviews();
+
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "All reviews retrieved for admin!",
+    data: reviews,
+  });
+});
+
+const updateReview = catchAsync(async (req: Request, res: Response) => {
+  const id = String(req.params.id);
+  const { name, roleLabel, rating, comment, showOnHome } = req.body;
+
+  const updated = await ReviewService.updateReview(id, {
+    name,
+    roleLabel,
+    rating: rating !== undefined ? Number(rating) : undefined,
+    comment,
+    showOnHome: typeof showOnHome === "boolean" ? showOnHome : undefined,
+  });
+
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Review updated successfully!",
+    data: updated,
+  });
+});
+
+const deleteReview = catchAsync(async (req: Request, res: Response) => {
+  const id = String(req.params.id);
+  await ReviewService.deleteReview(id);
+
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Review deleted successfully!",
+    data: null,
+  });
+});
+
 export const ReviewController = {
   createReview,
-  getAllReviews,
+  getPublicReviews,
+  getAdminReviews,
+  updateReview,
+  deleteReview,
 };

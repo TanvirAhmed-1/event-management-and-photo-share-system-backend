@@ -6,6 +6,7 @@ import { seedPackages, seedReviews } from "./app/utils/seed";
 import { seedSuperAdmin } from "./app/seed/createSuperAdmin";
 import { seedDynamicEngine } from "./app/utils/seedDynamicEngine";
 import { seedOperationsDemo } from "./app/utils/seedOperations";
+import { startScheduledJobs } from "./app/jobs/scheduler";
 
 let server: Server;
 
@@ -27,6 +28,8 @@ async function main() {
       // Seed Operations ERP (Staff Roster, Assignments, Payroll/Benefits & Event Expenses)
       await seedOperationsDemo();
     }
+
+    startScheduledJobs();
 
     server = app.listen(config.port, () => {
       console.log("Server running on port ", config.port);

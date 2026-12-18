@@ -275,6 +275,7 @@ const getAllUsersAdmin = async () => {
       email: true,
       phone: true,
       role: true,
+      permissions: true,
       packageId: true,
       package: true,
       usedStorageMB: true,
@@ -291,13 +292,29 @@ const getAllUsersAdmin = async () => {
   return result;
 };
 
-const toggleUserActiveAdmin = async (targetUserId: string) => {
+const toggleUserActiveAdmin = async (targetUserId: string, actorId?: string) => {
+  if (actorId && actorId === targetUserId) {
+    throw new AppError(httpStatus.BAD_REQUEST, "You cannot deactivate your own account.");
+  }
+
   const user = await prisma.user.findUnique({
     where: { id: targetUserId },
   });
 
   if (!user) {
-    throw new Error("User not found!");
+    throw new AppError(httpStatus.NOT_FOUND, "User not found!");
+  }
+
+  if (user.role === Role.SUPER_ADMIN && user.isActive) {
+    const superAdminCount = await prisma.user.count({
+      where: { role: Role.SUPER_ADMIN, isActive: true },
+    });
+    if (superAdminCount <= 1) {
+      throw new AppError(
+        httpStatus.BAD_REQUEST,
+        "Cannot deactivate the last active SUPER_ADMIN account."
+      );
+    }
   }
 
   const result = await prisma.user.update({
@@ -559,6 +576,37 @@ function targetRoleIsSuper(role: Role) {
   return role === Role.SUPER_ADMIN;
 }
 
+const updateUserPermissionsAdmin = async (
+  actorId: string,
+  targetUserId: string,
+  permissions: string[]
+) => {
+  const allowed = new Set(["FINANCE", "OPERATIONS", "CONTENT", "USERS"]);
+  const clean = Array.from(
+    new Set(
+      (Array.isArray(permissions) ? permissions : [])
+        .map((p) => String(p).toUpperCase().trim())
+        .filter((p) => allowed.has(p))
+    )
+  );
+
+  const updated = await prisma.user.update({
+    where: { id: targetUserId },
+    data: { permissions: clean },
+    select: { id: true, name: true, email: true, role: true, permissions: true },
+  });
+
+  await logAudit({
+    actorId,
+    action: "USER_PERMISSIONS_UPDATED",
+    entity: "User",
+    entityId: targetUserId,
+    after: { permissions: clean },
+  });
+
+  return updated;
+};
+
 export const UserService = {
   computeUserStorageAccess,
   getUserDashboard,
@@ -569,4 +617,5 @@ export const UserService = {
   selectPackageAdmin,
   createAdminAccount,
   updateUserRoleAdmin,
+  updateUserPermissionsAdmin,
 };

@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import config from "../config";
 import httpStatus from "http-status";
+import prisma from "../utils/prisma";
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -11,6 +12,7 @@ export interface AuthenticatedRequest extends Request {
     phone: string;
     packageId?: string;
     role: string;
+    permissions?: string[];
   };
 }
 
@@ -36,7 +38,30 @@ const auth = (...allowedRoles: string[]) => {
         role: string;
       };
 
-      if (allowedRoles.length && !allowedRoles.includes(decoded.role)) {
+      const liveUser = await prisma.user.findUnique({
+        where: { id: decoded.id },
+        select: {
+          id: true,
+          role: true,
+          isActive: true,
+          email: true,
+          name: true,
+          phone: true,
+          permissions: true,
+        },
+      });
+
+      if (!liveUser || !liveUser.isActive) {
+        res.status(httpStatus.UNAUTHORIZED).json({
+          success: false,
+          message: "Your account is inactive or no longer exists.",
+        });
+        return;
+      }
+
+      const effectiveRole = liveUser.role;
+
+      if (allowedRoles.length && !allowedRoles.includes(effectiveRole)) {
         res.status(httpStatus.FORBIDDEN).json({
           success: false,
           message: "You do not have permission to perform this action!",
@@ -44,14 +69,55 @@ const auth = (...allowedRoles: string[]) => {
         return;
       }
 
-      (req as AuthenticatedRequest).user = decoded;
+      (req as AuthenticatedRequest).user = {
+        ...decoded,
+        email: liveUser.email,
+        name: liveUser.name,
+        phone: liveUser.phone,
+        role: effectiveRole,
+        permissions: liveUser.permissions || [],
+      };
       next();
-    } catch (error) {
+    } catch {
       res.status(httpStatus.UNAUTHORIZED).json({
         success: false,
         message: "Invalid or expired token!",
       });
     }
+  };
+};
+
+/**
+ * Granular permission check for ADMIN accounts.
+ * SUPER_ADMIN always passes; ADMIN passes if permissions array is empty (legacy full admin)
+ * or explicitly includes the required permission.
+ */
+export const requirePermission = (permission: string) => {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const user = (req as AuthenticatedRequest).user;
+    if (!user) {
+      res.status(httpStatus.UNAUTHORIZED).json({
+        success: false,
+        message: "Authentication required",
+      });
+      return;
+    }
+
+    if (user.role === "SUPER_ADMIN") {
+      next();
+      return;
+    }
+
+    const perms = user.permissions || [];
+    if (user.role === "ADMIN" && (perms.length === 0 || perms.includes(permission))) {
+      next();
+      return;
+    }
+
+    res.status(httpStatus.FORBIDDEN).json({
+      success: false,
+      message: `Missing required admin permission: ${permission}`,
+    });
   };
 };
 

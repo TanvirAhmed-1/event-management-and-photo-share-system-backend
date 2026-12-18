@@ -85,7 +85,8 @@ const toggleUserActiveAdmin = catchAsync(async (req: Request, res: Response) => 
   }
 
   const { id } = req.params;
-  const result = await UserService.toggleUserActiveAdmin(id);
+  const actorId = (req as AuthenticatedRequest).user?.id;
+  const result = await UserService.toggleUserActiveAdmin(id, actorId);
 
   res.status(httpStatus.OK).json({
     success: true,
@@ -148,6 +149,23 @@ const updateUserRoleAdmin = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const updateUserPermissionsAdmin = catchAsync(async (req: Request, res: Response) => {
+  const actor = (req as AuthenticatedRequest).user!;
+  const { id } = req.params;
+  const result = await UserService.updateUserPermissionsAdmin(
+    actor.id,
+    id,
+    req.body.permissions
+  );
+
+  res.status(httpStatus.OK).json({
+    success: true,
+    statusCode: httpStatus.OK,
+    message: `Updated permissions for ${result.name}`,
+    data: result,
+  });
+});
+
 export const UserController = {
   getUserDashboard,
   selectPackage,
@@ -157,4 +175,5 @@ export const UserController = {
   selectPackageAdmin,
   createAdminAccount,
   updateUserRoleAdmin,
+  updateUserPermissionsAdmin,
 };

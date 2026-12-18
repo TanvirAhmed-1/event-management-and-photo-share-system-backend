@@ -26,6 +26,8 @@ const updatePlatformSettings = async (payload: {
   allowSameDateRequests?: boolean;
   warnAdminOnSameDate?: boolean;
   serviceCities?: string[];
+  cancellationPolicy?: string;
+  draftHoldHours?: number;
 }) => {
   await getPlatformSettings();
 
@@ -52,6 +54,12 @@ const updatePlatformSettings = async (payload: {
         ? { warnAdminOnSameDate: Boolean(payload.warnAdminOnSameDate) }
         : {}),
       ...(cleanCities !== undefined ? { serviceCities: cleanCities } : {}),
+      ...(typeof payload.cancellationPolicy === "string" && payload.cancellationPolicy.trim()
+        ? { cancellationPolicy: payload.cancellationPolicy.trim() }
+        : {}),
+      ...(payload.draftHoldHours !== undefined
+        ? { draftHoldHours: Math.max(6, Math.min(168, Number(payload.draftHoldHours) || 48)) }
+        : {}),
     },
   });
 
@@ -108,6 +116,7 @@ const updateCompanyInfo = async (
       ...(strOrKeep(payload.tagline) ? { tagline: strOrKeep(payload.tagline) } : {}),
       ...(strOrKeep(payload.description) ? { description: strOrKeep(payload.description) } : {}),
       ...(payload.logoUrl !== undefined ? { logoUrl: strOrNull(payload.logoUrl) } : {}),
+      ...(payload.ogLogoUrl !== undefined ? { ogLogoUrl: strOrNull(payload.ogLogoUrl) } : {}),
       ...(payload.faviconUrl !== undefined ? { faviconUrl: strOrNull(payload.faviconUrl) } : {}),
       ...(payload.ogImageUrl !== undefined ? { ogImageUrl: strOrNull(payload.ogImageUrl) } : {}),
       ...(strOrKeep(payload.siteUrl) ? { siteUrl: strOrKeep(payload.siteUrl) } : {}),
@@ -134,6 +143,9 @@ const updateCompanyInfo = async (
       ...(strOrKeep(payload.seoDescription)
         ? { seoDescription: strOrKeep(payload.seoDescription) }
         : {}),
+      ...(payload.ogTitle !== undefined ? { ogTitle: strOrNull(payload.ogTitle) } : {}),
+      ...(payload.ogDescription !== undefined ? { ogDescription: strOrNull(payload.ogDescription) } : {}),
+      ...(payload.globalSeoContent !== undefined ? { globalSeoContent: strOrNull(payload.globalSeoContent) } : {}),
       ...(cleanKeywords !== undefined ? { seoKeywords: cleanKeywords } : {}),
       ...(payload.canonicalUrl !== undefined ? { canonicalUrl: strOrNull(payload.canonicalUrl) } : {}),
       ...(payload.googleVerification !== undefined
@@ -160,9 +172,17 @@ const updateCompanyInfo = async (
   return updated;
 };
 
-const getAuditLogsAdmin = async (limit = 30) => {
-  const safeLimit = Math.min(100, Math.max(5, Number(limit) || 30));
+const getAuditLogsAdmin = async (
+  limit = 30,
+  filters?: { entity?: string; entityId?: string }
+) => {
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 30), 100);
+  const where: Record<string, any> = {};
+  if (filters?.entity) where.entity = filters.entity;
+  if (filters?.entityId) where.entityId = filters.entityId;
+
   const logs = await prisma.auditLog.findMany({
+    where,
     orderBy: { createdAt: "desc" },
     take: safeLimit,
   });
@@ -194,10 +214,35 @@ const getAuditLogsAdmin = async (limit = 30) => {
   }));
 };
 
+const getPublicStats = async () => {
+  const [totalEvents, completedEvents, totalPhotos, activeServices, reviewAgg] =
+    await Promise.all([
+      prisma.event.count({ where: { status: { not: "CANCELLED" } } }),
+      prisma.event.count({ where: { status: { in: ["CONFIRMED", "COMPLETED"] } } }),
+      prisma.photo.count(),
+      prisma.service.count({ where: { isActive: true } }),
+      prisma.review.aggregate({
+        where: { showOnHome: true },
+        _avg: { rating: true },
+        _count: { id: true },
+      }),
+    ]);
+
+  return {
+    totalEvents,
+    completedEvents,
+    totalPhotos,
+    activeServices,
+    averageRating: Number((reviewAgg._avg.rating || 5).toFixed(1)),
+    totalReviews: reviewAgg._count.id,
+  };
+};
+
 export const SettingsService = {
   getPlatformSettings,
   updatePlatformSettings,
   getCompanyInfo,
   updateCompanyInfo,
   getAuditLogsAdmin,
+  getPublicStats,
 };
