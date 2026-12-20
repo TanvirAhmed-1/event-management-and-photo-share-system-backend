@@ -1,6 +1,23 @@
 import cron from "node-cron";
 import prisma from "../utils/prisma";
-import { NotificationService } from "../modules/notification/notification.service";
+import { logAudit } from "../utils/audit";
+import {
+  NotificationService,
+  type NotifyUserPayload,
+} from "../modules/notification/notification.service";
+
+async function notifyUserOnce(payload: NotifyUserPayload) {
+  const existing = await prisma.notification.findFirst({
+    where: {
+      userId: payload.userId,
+      type: payload.type || "INFO",
+      link: payload.link || null,
+    },
+    select: { id: true },
+  });
+  if (existing) return null;
+  return NotificationService.notifyUser(payload);
+}
 
 /**
  * Releases expired unpaid drafts (BOOKING_IN_PROGRESS past holdExpiresAt or >48h old with 0 paid)
@@ -27,12 +44,34 @@ export async function runDraftHoldExpiryJob() {
     const paid = Number(ev.budget?.paid || 0);
     if (paid > 0) continue;
 
-    await prisma.event.update({
-      where: { id: ev.id },
-      data: { status: "CANCELLED", isActive: false },
+    const cancelled = await prisma.$transaction(async (tx) => {
+      const updated = await tx.event.updateMany({
+        where: { id: ev.id, status: "BOOKING_IN_PROGRESS" },
+        data: { status: "CANCELLED", isActive: false },
+      });
+      if (updated.count === 0) return false;
+
+      await tx.eventServiceSelection.updateMany({
+        where: { eventId: ev.id },
+        data: { status: "CANCELLED" },
+      });
+      await tx.aiPhotoShareEntitlement.updateMany({
+        where: { eventId: ev.id },
+        data: { isActive: false },
+      });
+      return true;
     });
 
-    await NotificationService.notifyUser({
+    if (!cancelled) continue;
+
+    await logAudit({
+      action: "HOLD_EXPIRED_AUTO_CANCELLED",
+      entity: "Event",
+      entityId: ev.id,
+      after: { holdHours, releasedStock: true },
+    });
+
+    await notifyUserOnce({
       userId: ev.userId,
       type: "HOLD_EXPIRED",
       title: `Booking Hold Expired: ${ev.title}`,
@@ -94,7 +133,7 @@ export async function runDailyEventRemindersJob() {
     const total = Number(ev.budget?.grandTotal || 0);
     const paid = Number(ev.budget?.paid || 0);
     if (total > 0 && paid < total * 0.79) {
-      await NotificationService.notifyUser({
+      await notifyUserOnce({
         userId: ev.userId,
         type: "PAYMENT_DUE",
         title: `50% Pre-Event Installment Due: ${ev.title}`,
@@ -106,7 +145,7 @@ export async function runDailyEventRemindersJob() {
   }
 
   for (const ev of tomorrowEvents) {
-    await NotificationService.notifyUser({
+    await notifyUserOnce({
       userId: ev.userId,
       type: "EVENT_REMINDER",
       title: `Your Event Is Tomorrow: ${ev.title}`,
@@ -117,7 +156,7 @@ export async function runDailyEventRemindersJob() {
   }
 
   for (const ev of completedEvents) {
-    await NotificationService.notifyUser({
+    await notifyUserOnce({
       userId: ev.userId,
       type: "REVIEW_REQUEST",
       title: `How was "${ev.title}"?`,

@@ -4,6 +4,13 @@ import config from "../../config";
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
 
+export const isBkashSimulatorAllowed = (): boolean => {
+  return (
+    process.env.NODE_ENV !== "production" ||
+    process.env.ALLOW_BKASH_SIMULATOR === "true"
+  );
+};
+
 export const isLiveBkashSandboxConfigured = (): boolean => {
   return (
     config.bkash.mode === "sandbox_live" &&

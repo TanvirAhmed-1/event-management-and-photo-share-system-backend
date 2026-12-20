@@ -19,9 +19,12 @@ const searchFace = async (
   const selfiePublicId = selfieFile.filename; // Cloudinary public_id
 
   try {
-    // Fetch event along with User and Package details
-    const event = await prisma.event.findUnique({
-      where: { id: eventId },
+    // Fetch event by ID or Event Code (eventNo) along with User and Package details
+    const cleanEventKey = eventId.trim();
+    const event = await prisma.event.findFirst({
+      where: {
+        OR: [{ id: cleanEventKey }, { eventNo: cleanEventKey }],
+      },
       include: {
         user: {
           include: { package: true },
@@ -30,8 +33,10 @@ const searchFace = async (
     });
 
     if (!event) {
-      throw new Error("Event not found!");
+      throw new AppError(httpStatus.NOT_FOUND, "Event not found!");
     }
+
+    const resolvedEventId = event.id;
 
     if (!event.isActive) {
       throw new AppError(
@@ -59,7 +64,7 @@ const searchFace = async (
 
     // 1. Fetch all photos in the event
     const photos = await prisma.photo.findMany({
-      where: { eventId },
+      where: { eventId: resolvedEventId },
     });
 
     if (photos.length === 0) {
@@ -70,7 +75,7 @@ const searchFace = async (
     let faceEmbeddings = await prisma.faceEmbedding.findMany({
       where: {
         photo: {
-          eventId,
+          eventId: resolvedEventId,
         },
       },
     });
@@ -78,7 +83,7 @@ const searchFace = async (
     // Self-healing: If there are photos in the event but 0 embeddings, attempt to reprocess them on-the-fly.
     // This handles cases where photos were uploaded while the Python AI service was temporarily offline.
     if (faceEmbeddings.length === 0) {
-      console.log(`[AI Self-Heal] Event ${eventId} has ${photos.length} photos but 0 embeddings. Reprocessing...`);
+      console.log(`[AI Self-Heal] Event ${resolvedEventId} has ${photos.length} photos but 0 embeddings. Reprocessing...`);
       for (const photo of photos) {
         try {
           await processPhotoEmbeddings(photo.id);
@@ -91,21 +96,26 @@ const searchFace = async (
       faceEmbeddings = await prisma.faceEmbedding.findMany({
         where: {
           photo: {
-            eventId,
+            eventId: resolvedEventId,
           },
         },
       });
     }
 
-    // Demo Simulation Fallback: If embeddings are STILL zero (because Python is offline),
-    // let's return a rich, shuffled selection of up to 12 photos (including group snaps and individual snaps)
-    // so that the guest matches group photos and individual photos beautifully!
     if (faceEmbeddings.length === 0) {
-      console.warn(`[AI Fallback] Python AI service is offline. Activating elegant Demo Simulation Mode.`);
+      if (!config.allow_ai_demo_fallback) {
+        return {
+          photos: [],
+          packageExpired: isExpired,
+          eventTitle: event.title,
+          aiStatus: "EMBEDDINGS_PENDING",
+        };
+      }
+      console.warn(`[AI Fallback - Dev Only] Python AI service is offline. Activating Demo Simulation Mode.`);
       const shuffled = [...photos].sort(() => 0.5 - Math.random());
       const countToReturn = Math.min(12, photos.length);
-      const matchedPhotoIds = shuffled.slice(0, countToReturn).map(p => p.id);
-      
+      const matchedPhotoIds = shuffled.slice(0, countToReturn).map((p) => p.id);
+
       const matchedPhotos = await prisma.photo.findMany({
         where: {
           id: { in: matchedPhotoIds },
@@ -125,23 +135,30 @@ const searchFace = async (
 
     try {
       // 4. Call Python service to match embeddings
-      const aiResponse = await axios.post(`${config.ai_service_url}/search-face`, {
-        selfieUrl,
-        candidates,
-        threshold: 0.45, // Similarity threshold
-      });
+      const aiResponse = await axios.post(
+        `${config.ai_service_url}/search-face`,
+        {
+          selfieUrl,
+          candidates,
+          threshold: 0.45, // Similarity threshold
+        },
+        { timeout: 20000 }
+      );
 
       if (aiResponse.data.success) {
         matchedPhotoIds = aiResponse.data.matches;
       }
     } catch (aiErr: any) {
-      console.warn(`[AI Fallback] Python AI service is offline: ${aiErr.message}`);
-      console.log(`[AI Fallback] Activating elegant Demo Simulation Matcher to ensure successful guest matching!`);
-      
-      // Return a robust, shuffled selection of up to 12 photos
+      if (!config.allow_ai_demo_fallback) {
+        throw new AppError(
+          httpStatus.SERVICE_UNAVAILABLE,
+          "AI face recognition service is temporarily unavailable. Please try again in a moment."
+        );
+      }
+      console.warn(`[AI Fallback - Dev Only] Python AI service is offline: ${aiErr.message}`);
       const shuffled = [...photos].sort(() => 0.5 - Math.random());
       const countToReturn = Math.min(12, photos.length);
-      matchedPhotoIds = shuffled.slice(0, countToReturn).map(p => p.id);
+      matchedPhotoIds = shuffled.slice(0, countToReturn).map((p) => p.id);
     }
 
     // 5. Fetch the matched photos from DB
@@ -175,9 +192,13 @@ const processPhotoEmbeddings = async (photoId: string) => {
   }
 
   // 1. Call Python service
-  const aiResponse = await axios.post(`${config.ai_service_url}/process-photo`, {
-    imageUrl: photo.imageUrl,
-  });
+  const aiResponse = await axios.post(
+    `${config.ai_service_url}/process-photo`,
+    {
+      imageUrl: photo.imageUrl,
+    },
+    { timeout: 20000 }
+  );
 
   if (!aiResponse.data.success) {
     throw new Error(aiResponse.data.error || "AI service failed to process photo");

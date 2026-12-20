@@ -140,14 +140,17 @@ const confirmEvent = catchAsync(async (req: Request, res: Response) => {
 
 const updateGuestCount = catchAsync(async (req: Request, res: Response) => {
   const userId = (req as AuthenticatedRequest).user?.id;
+  const userRole = (req as AuthenticatedRequest).user?.role;
   if (!userId) {
     throw new Error("Unauthorized Access");
   }
 
+  const isAdmin = userRole === "SUPER_ADMIN" || userRole === "ADMIN";
   const result = await EventService.updateGuestCount(
     userId,
     req.params.id,
-    req.body.guestCount
+    req.body.guestCount,
+    isAdmin
   );
 
   res.status(httpStatus.OK).json({

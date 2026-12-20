@@ -20,6 +20,7 @@ import { PaymentRoutes } from "../modules/payment/payment.route";
 import { CmsRoutes } from "../modules/cms/cms.route";
 import { NotificationRoutes } from "../modules/notification/notification.route";
 import { InquiryRoutes } from "../modules/inquiry/inquiry.route";
+import { GuestRoutes } from "../modules/guest/guest.route";
 
 const router = Router();
 
@@ -107,6 +108,10 @@ const moduleRoutes = [
   {
     path: "/inquiries",
     route: InquiryRoutes,
+  },
+  {
+    path: "/guests",
+    route: GuestRoutes,
   },
 ];
 

@@ -1016,7 +1016,12 @@ const confirmEvent = async (userId: string, eventId: string, payload: IConfirmEv
   return result;
 };
 
-const updateGuestCount = async (userId: string, eventId: string, newGuestCount: number) => {
+const updateGuestCount = async (
+  userId: string,
+  eventId: string,
+  newGuestCount: number,
+  isAdmin = false
+) => {
   if (newGuestCount < 1) {
     throw new AppError(httpStatus.BAD_REQUEST, "Guest count must be at least 1");
   }
@@ -1034,7 +1039,7 @@ const updateGuestCount = async (userId: string, eventId: string, newGuestCount: 
     throw new AppError(httpStatus.NOT_FOUND, "Event not found!");
   }
 
-  if (event.userId !== userId) {
+  if (!isAdmin && event.userId !== userId) {
     throw new AppError(httpStatus.FORBIDDEN, "Unauthorized Access!");
   }
 
@@ -1172,6 +1177,7 @@ const deleteEvent = async (userId: string, eventId: string, isAdmin = false) => 
     }
 
     // Delete dynamic engine children
+    await tx.eventGuest.deleteMany({ where: { eventId } });
     await tx.priceSnapshot.deleteMany({ where: { eventId } });
     await tx.eventBudget.deleteMany({ where: { eventId } });
     await tx.eventServiceSelection.deleteMany({ where: { eventId } });
@@ -1592,6 +1598,7 @@ const getPublicGalleries = async () => {
   const events = await prisma.event.findMany({
     where: {
       isActive: true,
+      isGalleryPublic: true,
       status: { not: "CANCELLED" },
       OR: [
         { entitlement: { isActive: true } },
@@ -1600,6 +1607,7 @@ const getPublicGalleries = async () => {
     },
     select: {
       id: true,
+      eventNo: true,
       title: true,
       eventDate: true,
       venue: true,
@@ -1612,6 +1620,7 @@ const getPublicGalleries = async () => {
 
   return events.map((ev) => ({
     id: ev.id,
+    eventNo: ev.eventNo,
     title: ev.title,
     eventDate: ev.eventDate,
     venue: ev.venue,

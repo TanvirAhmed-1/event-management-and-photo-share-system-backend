@@ -115,6 +115,8 @@ model Event {
   confirmedAt            DateTime?
   galleryPin             String?
   holdExpiresAt          DateTime?
+  rsvpEnabled            Boolean       @default(true)
+  isGalleryPublic        Boolean       @default(false)
 
   serviceSelections EventServiceSelection[]
   foodSelections    EventFoodSelection[]
@@ -126,6 +128,7 @@ model Event {
   payments          Payment[]
   staffAssignments  EventStaffAssignment[]
   expenses          EventExpense[]
+  guests            EventGuest[]
 
   createdAt DateTime @default(now())
 
@@ -1257,4 +1260,54 @@ model Inquiry {
 
   @@index([status, createdAt])
   @@map("inquiries")
+}
+
+// =====================================================================
+// Event Guest Management, RSVP, Entry Pass & Gate Check-In
+// =====================================================================
+
+enum GuestRsvpStatus {
+  INVITED
+  CONFIRMED
+  MAYBE
+  DECLINED
+}
+
+enum GuestGroup {
+  BRIDE_SIDE
+  GROOM_SIDE
+  FAMILY
+  FRIENDS
+  VIP
+  CORPORATE
+  OTHER
+}
+
+model EventGuest {
+  id             String          @id @default(uuid())
+  eventId        String
+  event          Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name           String
+  phone          String?
+  email          String?
+  group          GuestGroup      @default(FRIENDS)
+  isVip          Boolean         @default(false)
+  partySize      Int             @default(1)
+  rsvpStatus     GuestRsvpStatus @default(INVITED)
+  mealPreference String?
+  tableNumber    String?
+  notes          String?
+  inviteToken    String          @unique
+  passCode       String          @unique
+  invitedAt      DateTime?
+  respondedAt    DateTime?
+  checkedInAt    DateTime?
+  checkedInCount Int             @default(0)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([eventId, rsvpStatus])
+  @@index([eventId, group])
+  @@index([eventId, checkedInAt])
+  @@map("event_guests")
 }

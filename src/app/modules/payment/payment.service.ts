@@ -15,6 +15,7 @@ import {
   createLiveBkashCheckout,
   createSimulatorBkashCheckout,
   executeLiveBkashCheckout,
+  isBkashSimulatorAllowed,
   isLiveBkashSandboxConfigured,
 } from "./bkash.gateway";
 
@@ -447,6 +448,12 @@ const initiateBkashPayment = async (
   });
 
   const liveConfigured = isLiveBkashSandboxConfigured();
+  if (!liveConfigured && !isBkashSimulatorAllowed()) {
+    throw new AppError(
+      httpStatus.SERVICE_UNAVAILABLE,
+      "Live bKash payment gateway is not configured in production."
+    );
+  }
   let gatewayData: { paymentID: string; bkashURL: string; raw: any };
 
   if (liveConfigured) {
@@ -496,6 +503,13 @@ const executeSandboxSimulator = async (
     action: "CONFIRM" | "CANCEL" | "FAIL";
   }
 ) => {
+  if (!isBkashSimulatorAllowed()) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "bKash sandbox simulator is disabled in production."
+    );
+  }
+
   const payment = await prisma.payment.findUnique({
     where: { id: payload.paymentId },
   });
